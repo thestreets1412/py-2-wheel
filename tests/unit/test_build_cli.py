@@ -6,6 +6,13 @@ from py2wheel.build.wheel import BuildError, run
 from py2wheel.cli import main
 
 
+def test_explicit_null_is_not_an_argument_array(capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["benchmark", "example.py", "--native", "example_native", "--args", "null"])
+    assert exc.value.code == 2
+    assert "JSON array" in capsys.readouterr().err
+
+
 def test_commands(tmp_path, capsys):
     assert main(["init", "--output", str(tmp_path)]) == 0
     src = tmp_path / "inspection.py"

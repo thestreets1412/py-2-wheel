@@ -108,4 +108,5 @@ for fn, args in [(native.fraction, (True, 1)), (native.indexed, ((1.0,), 0)),
                  (native.indexed, ([1], 0)), (native.lazy, (1, 2, 0)),
                  (native.nothing, (0,))]:
     raises(TypeError, fn, *args)
+assert native.first(f_first=23) == 23
 print(extension.__file__)

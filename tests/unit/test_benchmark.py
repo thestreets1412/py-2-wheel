@@ -1,8 +1,25 @@
 import math
+import os
+import py_compile
+import sys
+from types import SimpleNamespace
 
 import pytest
 
 from py2wheel.benchmark import benchmark, equivalent
+
+
+def test_benchmark_uses_current_source(tmp_path, monkeypatch):
+    source = tmp_path / "example.py"
+    old = "def magnitude(x: int) -> int:\n    return abs(x) + 1\n"
+    source.write_text(old)
+    stamp = source.stat()
+    py_compile.compile(str(source), invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP)
+    source.write_text(old.replace("+ 1", "+ 0"))
+    os.utime(source, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    monkeypatch.setitem(sys.modules, "example_native", SimpleNamespace(magnitude=abs))
+    rows = benchmark(source, "example_native", trust_source=True, number=1, repeats=1)
+    assert rows[0]["list_size"] is None
 
 
 def test_float_comparison():

@@ -1,6 +1,5 @@
 """Measure an explicitly trusted reference and its installed native counterpart."""
 import importlib
-import importlib.util
 import inspect
 import math
 from pathlib import Path
@@ -8,7 +7,7 @@ from statistics import median
 from timeit import repeat
 from typing import Any
 
-from .compiler import check
+from .compiler import analyze, read_source
 from .config import module_name
 from .ir.nodes import Return
 from .ir.types import ELEMENT, Type
@@ -41,7 +40,8 @@ def benchmark(path: Path, native: str, *, trust_source: bool = False, function: 
         raise ValueError("benchmark executes the source and imports the installed module; pass --trust-source to allow it")
     if number < 1 or repeats < 1:
         raise ValueError("number and repeats must be positive")
-    functions = {fn.signature.name: fn for fn in check(path).functions}
+    source, text = read_source(path)
+    functions = {fn.signature.name: fn for fn in analyze(text, str(source)).functions}
     name = function or next(iter(functions))
     if name not in functions:
         raise ValueError(f"unknown function {name!r}")
@@ -59,15 +59,14 @@ def benchmark(path: Path, native: str, *, trust_source: bool = False, function: 
     baseline = getattr(compiled, probe) if probe else None
     if not inspect.isbuiltin(fast) or (probe and not inspect.isbuiltin(baseline)):
         raise ValueError("expected installed native built-in functions")
-    spec = importlib.util.spec_from_file_location("_py2wheel_reference", path)
-    if spec is None or spec.loader is None:
-        raise ValueError("cannot load benchmark source")
-    reference = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(reference)
-    slow = getattr(reference, name)
+    # Execute the exact source snapshot that passed analysis and the trust gate.
+    namespace: dict[str, Any] = {"__name__": "_py2wheel_reference", "__file__": str(source)}
+    exec(compile(text, str(source), "exec", dont_inherit=True), namespace)
+    slow = namespace[name]
     if arguments is None:
-        sizes = (8, 8192) if any(t in ELEMENT for _, t in sig.params) else (1,)
-        cases = [(n, [sample(t, n) for _, t in sig.params]) for n in sizes]
+        has_lists = any(t in ELEMENT for _, t in sig.params)
+        sizes = (8, 8192) if has_lists else (1,)
+        cases = [(n if has_lists else None, [sample(t, n) for _, t in sig.params]) for n in sizes]
     elif isinstance(arguments, list):
         cases = [(None, arguments)]
     else:

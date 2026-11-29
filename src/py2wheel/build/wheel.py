@@ -28,7 +28,8 @@ class BuildError(RuntimeError):
 
 
 def run(stage: str, command: list[str], cwd: Path, report: Callable[[BuildLog], None] | None) -> None:
-    env = dict(os.environ, PYO3_PYTHON=sys.executable)
+    # Maturin stages the extension under target/maturin after Cargo releases its lock.
+    env = dict(os.environ, PYO3_PYTHON=sys.executable, CARGO_TARGET_DIR=str(cwd / "target"))
     try:
         process = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True,
                                  encoding="utf8", errors="replace", check=False)

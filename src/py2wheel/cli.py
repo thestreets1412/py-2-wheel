@@ -4,6 +4,7 @@ import json
 import sys
 from dataclasses import asdict
 from pathlib import Path
+from typing import Any
 
 from .benchmark import benchmark
 from .build.wheel import BuildLog
@@ -27,6 +28,13 @@ STARTER = """def count_defects(scores: list[float], threshold: float) -> int:
 """
 
 
+def positional_arguments(value: str) -> list[Any]:
+    arguments = json.loads(value)
+    if not isinstance(arguments, list):
+        raise argparse.ArgumentTypeError("--args expects a JSON array of positional arguments")
+    return arguments
+
+
 def parser() -> argparse.ArgumentParser:
     cli = argparse.ArgumentParser(prog="py2wheel", description="Compile typed Python functions into native Rust wheels.")
     cmds = cli.add_subparsers(dest="command", required=True)
@@ -44,7 +52,7 @@ def parser() -> argparse.ArgumentParser:
             sub.add_argument("--native", required=True, help="installed native module")
             sub.add_argument("--trust-source", action="store_true", help="allow execution of this trusted reference and native module")
             sub.add_argument("--function", help="function to measure (default: first definition)")
-            sub.add_argument("--args", type=json.loads, help="JSON array of positional arguments")
+            sub.add_argument("--args", type=positional_arguments, help="JSON array of positional arguments")
             sub.add_argument("--probe", help="same-signature no-op function for conversion and call cost")
             sub.add_argument("--number", type=int, default=100, help="calls per timing sample")
             sub.add_argument("--repeats", type=int, default=5, help="number of timing samples")

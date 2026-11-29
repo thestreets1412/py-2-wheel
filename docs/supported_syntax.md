@@ -10,7 +10,7 @@
 
 A module contains fully annotated, undecorated, synchronous functions, with optional module and function docstrings. Signatures use ordinary positional-or-keyword parameters. Native exports accept keywords from Python. Calls within compiled code use positional arguments and may refer to later definitions. Static checking rejects recursion, imports, globals, dynamic dispatch, comprehensions, attributes, slices, defaults, string annotations and user classes.
 
-Identifiers are ASCII. Built-ins, type names and names starting with two underscores are reserved. Local names cannot shadow a module function. Binding parameters must begin with a lowercase letter or underscore and cannot be a lone underscore, self, super or crate. Extension names use up to 64 lowercase ASCII letters, digits and underscores, starting with a letter. Python keywords, Windows device names and reserved Cargo output names are rejected.
+Identifiers are ASCII. Built-ins, type names and names starting with two underscores are reserved. Local names cannot shadow a module function. Binding parameters must begin with a lowercase letter or underscore and cannot be a lone underscore, self, super or crate. Extension names use up to 64 lowercase ASCII letters, digits and underscores, starting with a letter and ending with a letter or digit. Python keywords, Windows device names and reserved Cargo output names are rejected.
 
 ## Statements and scope
 

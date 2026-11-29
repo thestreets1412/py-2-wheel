@@ -7,8 +7,8 @@ MATURIN_VERSION = "1.16.0"
 
 
 def module_name(value: str) -> str:
-    if (not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", value) or keyword.iskeyword(value)
+    if (not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", value) or value.endswith("_") or keyword.iskeyword(value)
             or value in {"con", "prn", "aux", "nul", "clock$", "deps", "examples", "build", "incremental"}
             or re.fullmatch(r"(com|lpt)[0-9]", value)):
-        raise ValueError(f"invalid module name: {value!r} (use a lowercase ASCII identifier)")
+        raise ValueError(f"invalid module name: {value!r} (use a lowercase ASCII identifier ending in a letter or digit)")
     return value

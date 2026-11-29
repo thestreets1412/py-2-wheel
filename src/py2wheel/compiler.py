@@ -11,12 +11,17 @@ from .frontend.checker import analyze
 from .ir.nodes import Module
 
 
-def check(path: Path | str) -> Module:
+def read_source(path: Path | str) -> tuple[Path, str]:
     source = Path(path).resolve(strict=True)
     if not source.is_file() or source.suffix.lower() != ".py":
         raise ValueError("expected a Python source file (.py)")
     with tokenize.open(source) as stream:
-        return analyze(stream.read(), str(source))
+        return source, stream.read()
+
+
+def check(path: Path | str) -> Module:
+    source, text = read_source(path)
+    return analyze(text, str(source))
 
 
 def transpile(path: Path | str, module: str, output: Path | str) -> Path:

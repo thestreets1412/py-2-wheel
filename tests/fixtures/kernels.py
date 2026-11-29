@@ -96,6 +96,10 @@ def make_list(n: int) -> list[int]:
     return [n, n + 1]
 
 
+def first(f_first: int) -> int:
+    return make_list(f_first)[0]
+
+
 def make_flags() -> list[bool]:
     return []
 

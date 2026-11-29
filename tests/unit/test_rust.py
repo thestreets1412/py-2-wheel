@@ -13,7 +13,7 @@ def test_emit():
     assert code == generate(module, "parts")
 
 
-@pytest.mark.parametrize("name", ["../file", "a-b", "aux", "class", "a\nb", 'a"'])
+@pytest.mark.parametrize("name", ["../file", "a-b", "aux", "class", "a\nb", 'a"', "parts_"])
 def test_names(name):
     with pytest.raises(ValueError):
         generate(analyze("def f() -> None:\n return"), name)

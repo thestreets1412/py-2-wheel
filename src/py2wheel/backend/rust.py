@@ -128,7 +128,7 @@ def binding(fn: Function) -> str:
             read = f"rt::input_{typ.value.lower()}(r#{name})?"
         lines.append(f"    let {local} = {read};")
         args.append(local + ".clone()" if typ == sig.result and typ in ELEMENT else local)
-    call = f"f_{sig.name}({', '.join(args)})"
+    call = f"crate::f_{sig.name}({', '.join(args)})"
     if sig.result in ELEMENT:
         lines.append(f"    let __p2w_result_value = {call}?;")
         for name, typ in sig.params:
