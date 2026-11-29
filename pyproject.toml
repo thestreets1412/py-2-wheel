@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools==80.9.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "py2wheel"
+version = "0.1.0"
+description = "Compile typed Python functions into native Rust wheels"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["maturin==1.16.0"]
+
+[project.optional-dependencies]
+test = ["pytest==9.2.0"]
+
+[project.scripts]
+py2wheel = "py2wheel.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+py2wheel = ["backend/*.rs", "build/Cargo.lock"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

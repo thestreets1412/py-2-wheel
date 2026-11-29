@@ -1,0 +1,86 @@
+"""Measure an explicitly trusted reference and its installed native counterpart."""
+import importlib
+import importlib.util
+import inspect
+import math
+from pathlib import Path
+from statistics import median
+from timeit import repeat
+from typing import Any
+
+from .compiler import check
+from .config import module_name
+from .ir.nodes import Return
+from .ir.types import ELEMENT, Type
+
+
+def equivalent(a: Any, b: Any) -> bool:
+    if type(a) != type(b):
+        return False
+    if isinstance(a, float):
+        return (math.isnan(a) and math.isnan(b)) or (
+            a == b and (a != 0.0 or math.copysign(1.0, a) == math.copysign(1.0, b))
+        )
+    if isinstance(a, list):
+        return len(a) == len(b) and all(equivalent(x, y) for x, y in zip(a, b))
+    return a == b
+
+
+def sample(typ: Type, size: int) -> Any:
+    if typ in ELEMENT:
+        element = ELEMENT[typ]
+        return [{Type.INT: i % 10, Type.FLOAT: (i % 10) / 10, Type.BOOL: bool(i % 2)}[element]
+                for i in range(size)]
+    return {Type.INT: 3, Type.FLOAT: 0.8, Type.BOOL: True, Type.NONE: None}[typ]
+
+
+def benchmark(path: Path, native: str, *, trust_source: bool = False, function: str | None = None,
+              arguments: list[Any] | None = None, probe: str | None = None, number: int = 100,
+              repeats: int = 5) -> list[dict[str, Any]]:
+    if not trust_source:
+        raise ValueError("benchmark executes the source and imports the installed module; pass --trust-source to allow it")
+    if number < 1 or repeats < 1:
+        raise ValueError("number and repeats must be positive")
+    functions = {fn.signature.name: fn for fn in check(path).functions}
+    name = function or next(iter(functions))
+    if name not in functions:
+        raise ValueError(f"unknown function {name!r}")
+    sig = functions[name].signature
+    if probe:
+        candidate = functions.get(probe)
+        if candidate is None or candidate.signature.result != Type.NONE:
+            raise ValueError("conversion probe must return None")
+        if [t for _, t in candidate.signature.params] != [t for _, t in sig.params]:
+            raise ValueError("conversion probe must have matching parameter types")
+        if any(not isinstance(stmt, Return) or stmt.value.kind != "literal" for stmt in candidate.body):
+            raise ValueError("conversion probe body must be empty or just return None")
+    compiled = importlib.import_module(module_name(native))
+    fast = getattr(compiled, name)
+    baseline = getattr(compiled, probe) if probe else None
+    if not inspect.isbuiltin(fast) or (probe and not inspect.isbuiltin(baseline)):
+        raise ValueError("expected installed native built-in functions")
+    spec = importlib.util.spec_from_file_location("_py2wheel_reference", path)
+    if spec is None or spec.loader is None:
+        raise ValueError("cannot load benchmark source")
+    reference = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(reference)
+    slow = getattr(reference, name)
+    if arguments is None:
+        sizes = (8, 8192) if any(t in ELEMENT for _, t in sig.params) else (1,)
+        cases = [(n, [sample(t, n) for _, t in sig.params]) for n in sizes]
+    elif isinstance(arguments, list):
+        cases = [(None, arguments)]
+    else:
+        raise ValueError("--args must be a JSON array of positional arguments")
+    results = []
+    for size, args in cases:
+        if not equivalent(slow(*args), fast(*args)):
+            raise ValueError(f"reference and native results differ for {name}")
+        measurements = {}
+        for label, fn in (("python_ns", slow), ("native_ns", fast), ("probe_ns", baseline)):
+            if fn is not None:
+                timings = repeat(lambda: fn(*args), repeat=repeats, number=number)
+                measurements[label] = round(median(timings) * 1e9 / number, 1)
+        results.append(dict(function=name, list_size=size, calls_per_repeat=number,
+                            repeats=repeats, **measurements))
+    return results
