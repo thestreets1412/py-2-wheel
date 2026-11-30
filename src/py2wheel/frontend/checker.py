@@ -41,6 +41,8 @@ class Checker:
 
     def binary(self, node: ast.AST, op: ast.operator, left: Expr, right: Expr) -> Expr:
         symbol = BINARY.get(type(op))
+        if symbol == "+" and left.type == right.type == Type.STR:
+            return Expr("binary", Type.STR, symbol, (left, right))
         if not symbol or left.type not in NUMERIC or left.type != right.type:
             self.error(node, "arithmetic requires a supported operator and matching numeric types")
         if left.type == Type.FLOAT and symbol in {"//", "%"}:
@@ -49,7 +51,9 @@ class Checker:
 
     def expression(self, node: ast.expr, assigned: set[str], hint: Type | None) -> Expr:
         if isinstance(node, ast.Constant):
-            typ = {bool: Type.BOOL, int: Type.INT, float: Type.FLOAT, type(None): Type.NONE}.get(type(node.value))
+            typ = {bool: Type.BOOL, int: Type.INT, float: Type.FLOAT, str: Type.STR, type(None): Type.NONE}.get(type(node.value))
+            if typ == Type.STR and any(0xD800 <= ord(c) <= 0xDFFF for c in node.value):
+                self.error(node, "string contains a surrogate outside the UTF-8 domain")
             if typ is None:
                 self.error(node, "unsupported literal")
             if typ == Type.INT and not -(2**63) <= node.value < 2**63:
@@ -94,7 +98,7 @@ class Checker:
             left = self.expr(node.left, assigned)
             right = self.expr(node.comparators[0], assigned, left.type)
             symbol = COMPARE[type(node.ops[0])]
-            if left.type not in NUMERIC and not (left.type in {Type.BOOL, Type.NONE} and symbol in {"==", "!="}):
+            if left.type not in NUMERIC | {Type.STR} and not (left.type in {Type.BOOL, Type.NONE} and symbol in {"==", "!="}):
                 self.error(node, "unsupported comparison type")
             return Expr("compare", Type.BOOL, symbol, (left, right))
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and not node.keywords:
@@ -112,7 +116,7 @@ class Checker:
             return Expr("call", target.result, name, args)
         args = tuple(self.expr(arg, assigned) for arg in node.args)
         types = [arg.type for arg in args]
-        if name == "len" and len(types) == 1 and types[0] in ELEMENT:
+        if name == "len" and len(types) == 1 and (types[0] in ELEMENT or types[0] == Type.STR):
             result = Type.INT
         elif name == "sum" and types in ([Type.INTS], [Type.BOOLS]):
             result = Type.INT

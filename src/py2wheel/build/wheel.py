@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from ..config import module_name
+from ..config import WHEEL_PYTHON_MIN, module_name
 from ..ir.nodes import Module
 from .project import write_project
 
@@ -55,6 +55,13 @@ def build(module: Module, name: str, output: Path, report: Callable[[BuildLog], 
         wheels = list((root / "wheels").glob("*.whl"))
         if len(wheels) != 1:
             raise RuntimeError(f"expected one wheel from Maturin, found {len(wheels)}")
+        expected_tag = "cp" + WHEEL_PYTHON_MIN.replace(".", "") + "-abi3"
+        _, python_tag, abi_tag, _ = wheels[0].stem.rsplit("-", 3)
+        if f"{python_tag}-{abi_tag}" != expected_tag:
+            raise RuntimeError(
+                f"expected a {expected_tag} wheel, got {wheels[0].name}. "
+                "Use a standard GIL-enabled CPython build host."
+            )
         dest = output / wheels[0].name
         # Stage on the destination volume so the final rename is atomic.
         with TemporaryDirectory(prefix=".py2wheel-", dir=output) as staging:

@@ -8,7 +8,7 @@ from ..ir.nodes import Signature
 from ..ir.types import LIST_OF, Type
 
 BUILTINS = {"range", "len", "abs", "min", "max", "sum"}
-RESERVED = BUILTINS | {"int", "float", "bool", "list"}
+RESERVED = BUILTINS | {"int", "float", "bool", "str", "list"}
 
 
 def body_without_docstring(body: list[ast.stmt]) -> list[ast.stmt]:
@@ -21,25 +21,29 @@ def body_without_docstring(body: list[ast.stmt]) -> list[ast.stmt]:
 class Parser:
     def __init__(self, path: str):
         self.path = path
+        self.lines: list[str] = []
 
     def error(self, node: ast.AST, message: str) -> NoReturn:
-        raise CompileError(self.path, node.lineno, node.col_offset + 1, message)
+        # AST offsets are UTF-8 bytes; publish a one-based Unicode character column.
+        prefix = self.lines[node.lineno - 1].encode("utf8")[:node.col_offset]
+        raise CompileError(self.path, node.lineno, len(prefix.decode("utf8")) + 1, message)
 
     def annotation(self, node: ast.expr | None, owner: ast.AST) -> Type:
         if isinstance(node, ast.Constant) and node.value is None:
             return Type.NONE
-        if isinstance(node, ast.Name) and node.id in ("int", "float", "bool"):
+        if isinstance(node, ast.Name) and node.id in ("int", "float", "bool", "str"):
             return Type(node.id)
         if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id == "list":
             if (element := self.annotation(node.slice, node)) in LIST_OF:
                 return LIST_OF[element]
-        self.error(node or owner, "expected annotation int, float, bool, None or a supported list[T]")
+        self.error(node or owner, "expected annotation int, float, bool, str, None or a supported list[T]")
 
     def identifier(self, name: str, node: ast.AST) -> None:
         if not name.isascii() or keyword.iskeyword(name) or name in RESERVED or name.startswith("__"):
             self.error(node, f"unsupported or reserved name '{name}'")
 
     def parse(self, source: str) -> dict[str, tuple[Signature, ast.FunctionDef]]:
+        self.lines = source.replace("\r\n", "\n").replace("\r", "\n").split("\n")
         try:
             tree = ast.parse(source, self.path, type_comments=True)
         except SyntaxError as exc:

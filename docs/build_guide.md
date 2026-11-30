@@ -1,6 +1,6 @@
 # Building and distributing a module
 
-Use standard GIL-enabled CPython on the build host. On Windows x64 install the Rust MSVC toolchain, Visual Studio C++ Build Tools with the Desktop development with C++ workload and a Windows SDK. Select a virtual environment for the intended Python minor version. On Unix-like systems the equivalent native linker and Python development configuration are required. See the verification record for platforms exercised.
+Use standard GIL-enabled CPython on the build host. On Windows x64 install the Rust MSVC toolchain, Visual Studio C++ Build Tools with the Desktop development with C++ workload and a Windows SDK. The local runner builds with CPython 3.14. PyO3 targets the 3.10 Stable ABI, so a single wheel works across standard CPython minor versions on the matching platform. Free-threaded interpreters require a different ABI. On Unix-like systems the equivalent native linker and Python development configuration are required. See the [verification record](verification.md) for runtimes exercised.
 
 The compiler uses the standard Python AST. Its installed Maturin dependency is pinned to 1.16.0. Generated projects use PyO3 0.27.2 and include a Cargo.lock. Both Cargo check and Maturin release build use --locked. The Rust toolchain and system linker affect the binary, so matching crate versions alone do not guarantee byte-identical wheels. Cargo needs network access on the first build unless the locked dependencies are already cached. For a populated cache set CARGO_NET_OFFLINE=true to require an offline build.
 
@@ -11,3 +11,7 @@ The installed extension uses CPython and the platform C runtime. A Windows targe
 The output project and wheel remain local. Use an output directory you control. The static compiler accepts untrusted input as data. As with other native builds, use trusted build tools, package caches, configuration, output directories and environment variables. Benchmarking explicitly opts into executing a reference source and installed binary. The differential tests execute only repository-owned fixtures.
 
 Upstream tool references are the [PyO3 guide](https://pyo3.rs/v0.27.2/) and [Maturin package](https://pypi.org/project/maturin/1.16.0/).
+
+### Verify the wheel on additional Python versions
+
+Set `PY2WHEEL_TEST_PYTHONS` to the paths of the target Python executables, separated by `;` on Windows or `:` on Unix. Run `python -m pytest tests/integration/test_wheel.py` in the build environment. The test builds once, then installs the same file offline into a clean virtual environment for the host and each listed interpreter. It runs the native functions with Rust and Cargo absent from the runtime PATH.

@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from ..backend.rust import generate
-from ..config import MATURIN_VERSION, PYO3_VERSION, module_name
+from ..config import MATURIN_VERSION, PYO3_VERSION, WHEEL_PYTHON_MIN, module_name
 from ..ir.nodes import Module
 
 
@@ -18,7 +18,7 @@ name = "{name}"
 crate-type = ["cdylib"]
 
 [dependencies]
-pyo3 = {{ version = "={PYO3_VERSION}", features = ["extension-module"] }}
+pyo3 = {{ version = "={PYO3_VERSION}", features = ["extension-module", "abi3-py{WHEEL_PYTHON_MIN.replace(".", "")}"] }}
 
 [workspace]
 """
@@ -38,7 +38,7 @@ build-backend = "maturin"
 [project]
 name = "{name}"
 version = "0.1.0"
-requires-python = ">=3.10"
+requires-python = ">={WHEEL_PYTHON_MIN}"
 
 [tool.maturin]
 bindings = "pyo3"

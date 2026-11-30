@@ -30,7 +30,7 @@ def sample(typ: Type, size: int) -> Any:
         element = ELEMENT[typ]
         return [{Type.INT: i % 10, Type.FLOAT: (i % 10) / 10, Type.BOOL: bool(i % 2)}[element]
                 for i in range(size)]
-    return {Type.INT: 3, Type.FLOAT: 0.8, Type.BOOL: True, Type.NONE: None}[typ]
+    return {Type.INT: 3, Type.FLOAT: 0.8, Type.BOOL: True, Type.STR: "example", Type.NONE: None}[typ]
 
 
 def benchmark(path: Path, native: str, *, trust_source: bool = False, function: str | None = None,

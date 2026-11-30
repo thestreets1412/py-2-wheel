@@ -1,5 +1,15 @@
 # Verification record
 
+## Multi-version Windows wheel (2026-11-30)
+
+The subsequent review run passed all 40 tests across the runtime matrix below. An Edge browser session also tested Tab indentation and keyboard exit, diagnostic selection in a CRLF file containing Thai and an emoji, recovery after the POST response was lost, favicon dimensions, and downloading a guest wheel after a real build. The downloaded module accepted Thai text in a clean CPython 3.13.14 environment after offline installation.
+
+One CPython 3.14.6 Windows x64 build produced `native_test-0.1.0-cp310-abi3-win_amd64.whl`. The filename and internal WHEEL metadata both declared the 3.10 Stable ABI. The same file passed offline pip installation, native import and the differential suite on standard GIL-enabled CPython **3.10.20, 3.11.15, 3.12.10, 3.13.14, 3.14.6, 3.15.0 and 3.16.0a2**. The 3.16 result applies to the tested alpha. Each runtime used its own fresh virtual environment on the same Windows machine with Rust and Cargo absent from PATH. The full run of `tests` and `web/test_phase_c.py` passed all 38 tests with the additional interpreters configured using `PY2WHEEL_TEST_PYTHONS`.
+
+A separate guest build through the local web API generated `inspection_native-0.1.0-cp310-abi3-win_amd64.whl`. Its download matched the reported SHA-256. Installing that file with pip offline on CPython 3.13.14 and calling `count_defects([0.1, 0.85, 0.9, 0.2, 0.95], 0.8)` returned **3**.
+
+## Earlier per-interpreter builds
+
 Verified on 2026-11-29 on Windows 10 x64, build 19045. The native toolchain was rustc and Cargo 1.99.0 with the x86_64-pc-windows-msvc target, PyO3 0.27.2 and Maturin 1.16.0.
 
 ## Automated results

@@ -5,6 +5,7 @@ class Type(str, Enum):
     INT = "int"
     FLOAT = "float"
     BOOL = "bool"
+    STR = "str"
     NONE = "None"
     INTS = "list[int]"
     FLOATS = "list[float]"

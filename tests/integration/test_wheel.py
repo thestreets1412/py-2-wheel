@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 import subprocess
-import venv
+import sys
 import zipfile
 
 from py2wheel.compiler import build_wheel
@@ -22,16 +22,25 @@ def test_offline_native_wheel(tmp_path, monkeypatch):
     assert not shared_target.exists()
     assert [(event.stage, event.exit_code) for event in logs] == [("cargo check", 0), ("maturin build", 0)]
     with zipfile.ZipFile(wheel) as archive:
+        assert wheel.name.split("-")[-3:-1] == ["cp310", "abi3"]
+        metadata = next(path for path in archive.namelist() if path.endswith(".dist-info/WHEEL"))
+        assert b"Tag: cp310-abi3-" in archive.read(metadata)
         assert "native_test/__init__.pyi" in archive.namelist()
         assert any(path.endswith((".pyd", ".so")) for path in archive.namelist())
 
-    runtime = tmp_path / "runtime"
-    venv.EnvBuilder(with_pip=True).create(runtime)
+    # Reuse the identical artifact across all requested target interpreters.
+    others = os.getenv("PY2WHEEL_TEST_PYTHONS", "").split(os.pathsep)
+    for index, interpreter in enumerate([sys.executable, *filter(None, others)]):
+        verify_runtime(interpreter, tmp_path / f"runtime-{index}", wheel, reference)
+
+
+def verify_runtime(interpreter, runtime, wheel, reference):
+    subprocess.run([interpreter, "-I", "-m", "venv", str(runtime)], check=True)
     python = runtime / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     env = dict(os.environ, PATH=str(python.parent), PIP_CONFIG_FILE=os.devnull)
     for command in [
-        ["-m", "pip", "--isolated", "install", "--no-index", "--find-links", str(wheel.parent), "native-test"],
+        ["-m", "pip", "--isolated", "install", "--no-index", str(wheel)],
         [str(Path(__file__).with_name("verify_installed.py")), str(reference)],
     ]:
-        result = subprocess.run([str(python), "-I", *command], env=env, cwd=tmp_path, capture_output=True, text=True)
-        assert result.returncode == 0, result.stdout + result.stderr
+        result = subprocess.run([str(python), "-I", *command], env=env, cwd=runtime, capture_output=True, text=True)
+        assert result.returncode == 0, f"{interpreter}\n{result.stdout}{result.stderr}"

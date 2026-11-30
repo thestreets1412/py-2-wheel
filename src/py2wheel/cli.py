@@ -10,13 +10,13 @@ from .benchmark import benchmark
 from .build.wheel import BuildLog
 from .compiler import build_wheel, check, transpile
 
-FEATURES = """Types: int (checked i64), float (f64), bool, None, list[int|float|bool].
+FEATURES = """Types: int (checked i64), float (f64), bool, str (UTF-8), None, list[int|float|bool].
 Statements: assignment, initialized annotations, augmented assignment, return,
 if/elif/else, for (range or list), while, break, continue.
-Expressions: same-type numeric + - * /, integer // %, unary +/-,
+Expressions: same-type numeric + - * /, integer // %, string concatenation, unary +/-,
 bool and/or/not, single scalar comparisons, homogeneous list literals,
 read-only indexing, positional non-recursive calls.
-Built-ins: range(1-3 ints) in for, len(list), abs(number), min/max(list or
+Built-ins: range(1-3 ints) in for, len(list or str), abs(number), min/max(list or
 two matching numbers), sum(list[int] or list[bool])."""
 
 STARTER = """def count_defects(scores: list[float], threshold: float) -> int:

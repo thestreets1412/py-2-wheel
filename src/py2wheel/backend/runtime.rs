@@ -92,6 +92,7 @@ macro_rules! exact_input {
 exact_input!(input_int, PyInt, i64, "int");
 exact_input!(input_bool, PyBool, bool, "bool");
 exact_input!(input_float, PyFloat, f64, "float");
+exact_input!(input_str, pyo3::types::PyString, String, "str");
 
 pub fn input_none(value: &Bound<'_, PyAny>) -> PyResult<()> {
     if value.is_exact_instance_of::<PyNone>() { Ok(()) } else { Err(PyTypeError::new_err("expected None")) }

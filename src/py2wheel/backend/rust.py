@@ -4,7 +4,7 @@ from pathlib import Path
 from ..ir.nodes import Assign, Expr, Function, If, Jump, Loop, Module, Return, Statement
 from ..ir.types import ELEMENT, Type
 
-RUST = {Type.INT: "i64", Type.FLOAT: "f64", Type.BOOL: "bool", Type.NONE: "()"}
+RUST = {Type.INT: "i64", Type.FLOAT: "f64", Type.BOOL: "bool", Type.STR: "String", Type.NONE: "()"}
 RUST.update({seq: f"rt::List<{RUST[item]}>" for seq, item in ELEMENT.items()})
 
 
@@ -13,8 +13,12 @@ def expression(expr: Expr) -> str:
     args = [expression(child) for child in expr.args]
     if kind == "variable":
         name = f"v_{value}"
-        return f"{name}.clone()" if typ in ELEMENT else name
+        return f"{name}.clone()" if typ in ELEMENT or typ == Type.STR else name
     if kind == "literal":
+        if typ == Type.STR:
+            # Rust Unicode escapes also cover quotes, backslashes and control characters.
+            literal = "".join(f"\\u{{{ord(c):x}}}" for c in value)
+            return f'String::from("{literal}")'
         if typ == Type.NONE:
             return "()"
         if typ == Type.BOOL:
@@ -30,6 +34,8 @@ def expression(expr: Expr) -> str:
         return f"rt::index(&{args[0]}, {args[1]})?"
     if kind == "binary":
         a, b = args
+        if typ == Type.STR:
+            return f"({a} + ({b}).as_str())"
         if typ == Type.INT and value in {"+", "-", "*"}:
             method = {"+": "checked_add", "-": "checked_sub", "*": "checked_mul"}[value]
             return f"rt::checked(({a}).{method}({b}))?"
@@ -55,6 +61,8 @@ def expression(expr: Expr) -> str:
     if kind == "builtin":
         a = args[0]
         if value == "len":
+            if expr.args[0].type == Type.STR:
+                return f"(({a}).chars().count() as i64)"
             return f"(({a}).len() as i64)"
         if value == "abs":
             return f"rt::checked(({a}).checked_abs())?" if typ == Type.INT else f"({a}).abs()"

@@ -110,3 +110,9 @@ for fn, args in [(native.fraction, (True, 1)), (native.indexed, ((1.0,), 0)),
     raises(TypeError, fn, *args)
 assert native.first(f_first=23) == 23
 print(extension.__file__)
+
+for name in ("", "ไทย", "🐍", 'quote"\\\x00'):
+    compare("greet", name)
+    compare("text_size", name)
+    compare("ordered", name, "abc")
+raises(TypeError, native.greet, 42)

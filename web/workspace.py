@@ -1,0 +1,124 @@
+"""Local SQLite storage; each operation owns its connection and transaction."""
+import hashlib
+import json
+import secrets
+import sqlite3
+import subprocess
+import time
+from contextlib import contextmanager
+from importlib.metadata import version
+from tempfile import TemporaryDirectory
+from pathlib import Path
+
+from py2wheel.build.wheel import build
+from py2wheel.benchmark import sample
+from py2wheel.compiler import analyze
+from py2wheel.config import MATURIN_VERSION, PYO3_VERSION
+from py2wheel.diagnostics import CompileError
+
+DAY = 86400
+
+
+def usage_example(module, name):
+    lines = [f"import {name} as native", ""]
+    for function in module.functions:
+        signature = function.signature
+        arguments = ", ".join(f"{param}={sample(typ, 3)!r}" for param, typ in signature.params)
+        call = f"native.{signature.name}({arguments})"
+        lines.append(call if signature.result.value == "None" else f"print({call})")
+    return "\n".join(lines)
+
+
+class Workspace:
+    def __init__(self, root, pool, target):
+        self.path = root / "workspace.sqlite3"
+        self.pool = pool
+        self.target = target
+        self.versions = {"py2wheel": version("py2wheel"), "pyo3": PYO3_VERSION, "maturin": MATURIN_VERSION}
+        try:
+            self.versions["rustc"] = subprocess.check_output(
+                ["rustc", "--version"], text=True, timeout=10
+            ).strip()
+        except (OSError, subprocess.SubprocessError):
+            self.versions["rustc"] = "unavailable"
+        with self.db() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, account TEXT, label TEXT, expires REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS jobs(
+                    id TEXT PRIMARY KEY, owner TEXT NOT NULL, source TEXT, source_until REAL NOT NULL,
+                    expires REAL NOT NULL, data TEXT NOT NULL, artifact BLOB);
+                CREATE TABLE IF NOT EXISTS revisions(
+                    id TEXT PRIMARY KEY, owner TEXT NOT NULL, created REAL NOT NULL, name TEXT NOT NULL,
+                    file TEXT NOT NULL, source TEXT NOT NULL, metadata TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS by_owner ON revisions(owner, created);
+            """)
+            db.execute("INSERT OR IGNORE INTO settings VALUES ('secret',?)", (secrets.token_hex(32),))
+            self.secret = db.execute("SELECT value FROM settings WHERE key='secret'").fetchone()[0]
+            db.execute("""UPDATE jobs SET data=json_set(data,'$.status','failed','$.error','Runner restarted')
+                          WHERE json_extract(data,'$.status') IN ('queued','checking','building')""")
+        self.cleanup()
+
+    @contextmanager
+    def db(self):
+        conn = sqlite3.connect(self.path, timeout=15)
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("PRAGMA secure_delete=ON")
+            with conn:
+                yield conn
+        finally:
+            conn.close()
+
+    def cleanup(self):
+        now = time.time()
+        with self.db() as db:
+            db.execute("DELETE FROM jobs WHERE expires<=?", (now,))
+            db.execute("UPDATE jobs SET source=NULL WHERE source_until<=? AND source IS NOT NULL", (now,))
+            db.execute("DELETE FROM sessions WHERE expires<=?", (now,))
+
+    def submit(self, key, owner, name, source):
+        now = time.time()
+        job = dict(id=key, module=name, status="queued", expires=now + DAY, target=self.target, versions=self.versions)
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            old = db.execute("SELECT owner,data,source FROM jobs WHERE id=?", (key,)).fetchone()
+            if old:
+                if old["owner"] == owner and old["source"] == source and json.loads(old["data"])["module"] == name and json.loads(old["data"])["expires"] > now:
+                    return json.loads(old["data"])
+                raise RuntimeError("Job ID unavailable")
+            if db.execute("SELECT 1 FROM jobs WHERE json_extract(data,'$.status') IN ('queued','checking','building')").fetchone():
+                raise RuntimeError("Runner busy")
+            db.execute("INSERT INTO jobs VALUES (?,?,?,?,?,?,NULL)", (key, owner, source, now + DAY, now + DAY, json.dumps(job)))
+        try:
+            self.pool.submit(self.compile, job.copy(), source)
+        except RuntimeError:
+            self.update(job, status="failed", error="Runner unavailable")
+            raise
+        return job
+
+    def update(self, job, artifact=None, **changes):
+        job.update(changes)
+        with self.db() as db:
+            db.execute("UPDATE jobs SET data=?,artifact=?,expires=? WHERE id=?",
+                       (json.dumps(job), artifact, job["expires"], job["id"]))
+
+    def compile(self, job, source):
+        try:
+            self.update(job, status="checking")
+            module = analyze(source, "source.py")
+            self.update(job, status="building", stage="cargo")
+            def finished(log):
+                if log.exit_code == 0:
+                    self.update(job, stage="package" if log.stage == "cargo check" else "export")
+
+            with TemporaryDirectory(prefix="py2wheel-output-") as directory:
+                wheel = build(module, job["module"], Path(directory), finished)
+                artifact = wheel.read_bytes()
+                self.update(job, artifact, status="ready", filename=wheel.name,
+                            sha256=hashlib.sha256(artifact).hexdigest(), expires=time.time() + DAY,
+                            usage=usage_example(module, job["module"]))
+        except CompileError as exc:
+            self.update(job, status="failed", error=exc.message, line=exc.line, column=exc.column)
+        except Exception as exc:
+            self.update(job, status="failed", error=str(exc))

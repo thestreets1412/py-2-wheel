@@ -119,3 +119,12 @@ def count_ranges(n: int) -> int:
         for j in range(i, n):
             total += 1
     return total
+
+def greet(name: str) -> str:
+    return "Hi, " + name
+
+def text_size(name: str) -> int:
+    return len(greet(name))
+
+def ordered(a: str, b: str) -> bool:
+    return a <= b

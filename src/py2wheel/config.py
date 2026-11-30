@@ -4,6 +4,7 @@ import re
 
 PYO3_VERSION = "0.27.2"
 MATURIN_VERSION = "1.16.0"
+WHEEL_PYTHON_MIN = "3.10"
 
 
 def module_name(value: str) -> str:
