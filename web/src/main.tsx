@@ -1,30 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { copy, type Copy, type Language, type Notice } from "./copy";
+import { copy, type Copy, type Language, type Notice, type SourceLanguage as Mode } from "./copy";
 import "./style.css";
 import { indent } from "./indent";
 import { History } from "./History";
+import { ThemeSwitch } from "./ThemeSwitch";
+import { SourceInk, CodeSample } from "./SourceInk";
+import { GuideLessons } from "./GuideLessons";
 
-function PythonInk({ source }: { source: string }) {
-  const tokens =
-    /(#.*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\b(?:def|for|if|in|return|else|while|elif|and|or|not)\b|\b(?:int|float|str|list|bool|None|True|False|\d+(?:\.\d+)?)\b)/g;
-  return source.split(tokens).map((part, i) => {
-    if (i % 2 === 0) return part;
-    const kind = part.startsWith("#")
-      ? "comment"
-      : /^['"]/.test(part)
-        ? "string"
-        : /^(?:int|float|str|list|bool|None|True|False|\d)/.test(part)
-          ? "value"
-          : "keyword";
-    return (
-      <span className={"token-" + kind} key={i}>
-        {part}
-      </span>
-    );
-  });
-}
-
+import rustSource from "../../examples/rust2wheel/add.rs?raw";
+import pythonClassSource from "../../examples/inspector.py?raw";
+import rustClassSource from "../../examples/rust2wheel/inspector.rs?raw";
 const example = `def count_defects(scores: list[float], threshold: float) -> int:
     count: int = 0
     for score in scores:
@@ -37,19 +23,28 @@ const initial = {
   file: "inspection.py",
   jobId: "",
 };
-function restore() {
+const rustInitial = { source: rustSource.trimEnd(), name: "demo", file: "add.rs", jobId: "" };
+type SavedDraft = Partial<typeof initial> & { until?: number };
+const unsavedDrafts = new Map<string, SavedDraft>();
+
+function readDraft(key: string): SavedDraft {
+  const inMemory = unsavedDrafts.get(key);
+  if (inMemory) return inMemory;
   try {
-    const saved = JSON.parse(sessionStorage.getItem("workspace") || "{}");
-    if (saved.until && saved.until <= Date.now()) return initial;
-    return {
-      source: saved.source ?? initial.source,
-      file: saved.file ?? initial.file,
-      name: saved.name ?? initial.name,
-      jobId: saved.jobId ?? "",
-    } as typeof initial;
+    return JSON.parse(sessionStorage.getItem(key) || "{}") ?? {};
   } catch {
-    return initial;
+    return {};
   }
+}
+function restore(key: string, initial: typeof rustInitial) {
+  const saved = readDraft(key);
+  if (saved.until && saved.until <= Date.now()) return initial;
+  return {
+    source: saved.source ?? initial.source,
+    file: saved.file ?? initial.file,
+    name: saved.name ?? initial.name,
+    jobId: saved.jobId ?? "",
+  };
 }
 type Job = {
   id: string;
@@ -65,6 +60,7 @@ type Job = {
   stage?: "cargo" | "package" | "export";
   usage?: string;
 };
+type Target = { target: string; languages?: Mode[]; runner?: string | null };
 const requestNotices: Partial<Record<number, Notice>> = {
   400: "invalidModule",
   409: "runnerBusy",
@@ -79,14 +75,51 @@ function preferredLanguage(): Language {
   }
 }
 
-function Guide({ text }: { text: Copy }) {
+function classExample(mode: Mode) {
+  const rust = mode === "rust";
+  return {
+    source: (rust ? rustClassSource : pythonClassSource).replace(/\r\n?/g, "\n").trimEnd(),
+    file: rust ? "inspector.rs" : "inspector.py", name: "inspector_native", jobId: "",
+  };
+}
+
+function Guide({ text, mode, language }: { text: Copy; mode: Mode; language: Language }) {
+  const th = language === "th";
+  const topics = [
+    ["functions", th ? "ฟังก์ชัน" : "Functions"], ["classes", th ? "คลาสและไฟล์ OOP" : "Classes and OOP files"],
+    ["guide-install", th ? "สร้างและติดตั้ง" : "Build and install"], ["errors", th ? "แก้ปัญหา" : "Troubleshooting"],
+    ["reference", th ? "ข้อกำหนดของโค้ด" : "Code reference"],
+  ];
+  const [currentTopic, setCurrentTopic] = useState("functions");
+  useEffect(() => {
+    const chapters = document.querySelectorAll<HTMLElement>(".guide-article .lesson, #reference");
+    function trackReading() {
+      let current = "functions";
+      for (const chapter of chapters) {
+        if (chapter.getBoundingClientRect().top > window.innerHeight * 0.25) break;
+        current = chapter.id;
+      }
+      setCurrentTopic(current);
+    }
+    trackReading();
+    window.addEventListener("scroll", trackReading, { passive: true });
+    window.addEventListener("resize", trackReading);
+    return () => {
+      window.removeEventListener("scroll", trackReading);
+      window.removeEventListener("resize", trackReading);
+    };
+  }, [mode, language]);
   return (
-    <aside id="guide">
-      <div className="section-title">
-        <span aria-hidden="true">≡</span>
-        <h2>{text.guideTitle}</h2>
-      </div>
-      {text.guide.map(([title, description], index) => (
+    <div className="guide-layout">
+      <aside className="guide-contents">
+        <h2>{th ? "สารบัญ" : "Contents"}</h2>
+        {topics.map(([id, label]) => <a className="chapter-link" key={id} href={"#" + id} aria-current={currentTopic === id ? "location" : undefined}>{label}</a>)}
+        <a className="builder-link" href="/#workspace">{th ? "← เปิดพื้นที่ทำงาน" : "← Open workspace"}</a>
+      </aside>
+      <article className="guide-article">
+      <GuideLessons language={language} mode={mode} fn={mode === "rust" ? rustInitial : initial} cls={classExample(mode)} />
+      <h2 id="reference">{topics[4][1]}</h2>
+      {(mode === "rust" ? text.rust.guide : text.guide).map(([title, description], index) => (
         <div key={index}>
           <h3 id={index === 2 ? "loops" : undefined}>{title}</h3>
           <p>
@@ -94,30 +127,132 @@ function Guide({ text }: { text: Copy }) {
               .split("`")
               .map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part))}
           </p>
-          {index === 2 && (
-            <pre className="loop-example">{`# Python
+          {mode === "python" && index === 2 && (
+            <CodeSample className="loop-example">{`# Python
 sum(x for x in xs if x > 0)
 
 # Py2Wheel
 total: int = 0
 for x in xs:
     if x > 0:
-        total += x`}</pre>
+        total += x`}</CodeSample>
           )}
         </div>
       ))}
-    </aside>
+      </article>
+    </div>
   );
 }
 
 function App() {
+  const guidePage = new URLSearchParams(location.search).get("page") === "guide";
   const [language, setLanguage] = useState(preferredLanguage);
-  const text = copy[language];
-  const [draft, setDraft] = useState(restore);
-  const [beforeSample, setBeforeSample] = useState<typeof initial | null>(null);
-  const [target, setTarget] = useState("");
-  const [job, setJob] = useState<Job | null>(null);
   const [sending, setSending] = useState(false);
+  const text = copy[language];
+  const [mode, setMode] = useState<Mode>(() => {
+    const requested = new URLSearchParams(location.search).get("mode");
+    if (guidePage && (requested === "python" || requested === "rust")) return requested;
+    try { return sessionStorage.getItem("rustpy2wheel-mode") === "rust" ? "rust" : "python"; }
+    catch { return "python"; }
+  });
+  function selectMode(value: Mode) {
+    setMode(value);
+    if (guidePage) history.replaceState(null, "", "?page=guide&mode=" + value);
+    try { sessionStorage.setItem("rustpy2wheel-mode", value); } catch { /* Storage is optional. */ }
+  }
+  useEffect(() => {
+    if (guidePage) {
+      document.title = text.guideTitle + " · rustpy2wheel";
+      try { sessionStorage.setItem("rustpy2wheel-mode", mode); } catch { /* optional */ }
+    }
+  }, [guidePage, mode, text.guideTitle]);
+  useEffect(() => {
+    if (!guidePage && ["#guide-install", "#loops"].includes(location.hash)) {
+      location.replace("?page=guide&mode=" + mode + location.hash);
+    } else if (guidePage && location.hash) {
+      document.getElementById(location.hash.slice(1))?.scrollIntoView();
+    }
+  }, [guidePage, mode]);
+  useEffect(() => {
+    document.documentElement.lang = language;
+    try {
+      localStorage.setItem("py2wheel-language", language);
+    } catch {
+      // The current selection still works if browser storage is unavailable.
+    }
+  }, [language]);
+  return (<>
+      <header>
+        <div className="top">
+          <strong className="brand">
+            <span className="wheel-mark" aria-hidden="true" /> rustpy2wheel
+          </strong>
+          <nav aria-label={text.navigation}>
+            <a href="/#workspace" aria-current={guidePage ? undefined : "page"}>{text.workspace}</a>
+            <a href={"?page=guide&mode=" + mode} aria-current={guidePage ? "page" : undefined}>{text.guideTitle}</a>
+          </nav>
+          <div className="preferences">
+            <ThemeSwitch language={language} />
+            <select
+              className="language"
+              aria-label={text.language}
+              value={language}
+              onChange={(e) =>
+                setLanguage(e.target.value === "en" ? "en" : "th")
+              }
+            >
+              <option value="th" lang="th">
+                ไทย
+              </option>
+              <option value="en" lang="en">
+                English
+              </option>
+            </select>
+          </div>
+        </div>
+      </header>
+      <main>
+        {guidePage ? <h1 className="guide-heading">{text.guideTitle}</h1> : <div className="intro">
+          <div className="intro-copy">
+            <h1 lang="en">Wheel <em>builder</em></h1>
+            <p>{text.tagline}</p>
+          </div>
+          <div className="disc-art" aria-hidden="true" />
+        </div>}
+        <div id="workspace" className="mode-bar" role="group" aria-label={text.modeLabel}>
+          {(["python", "rust"] as const).map(value => (
+            <button key={value} disabled={sending} aria-pressed={mode === value} onClick={() => selectMode(value)}>
+              <span>{value === "python" ? "Python" : "Rust"} <span aria-hidden="true">→</span> Wheel</span>
+            </button>
+          ))}
+        </div>
+        {guidePage ? <Guide text={text} mode={mode} language={language} /> :
+          <Workspace key={mode} mode={mode} language={language} sending={sending} setSending={setSending} />}
+      </main>
+  </>);
+}
+
+function Workspace({ mode, language, sending, setSending }: {
+  mode: Mode; language: Language; sending: boolean; setSending: (value: boolean) => void;
+}) {
+  const rust = mode === "rust";
+  const base = copy[language];
+  const text = rust ? {
+    ...base, ...base.rust,
+    status: { ...base.status, checking: base.rust.checking },
+    notices: { ...base.notices, invalidFile: base.rust.invalidFile, emptySource: base.rust.emptySource },
+  } : base;
+  const seed = rust ? rustInitial : initial;
+  const classSeed = classExample(mode);
+  const [previewClass, setPreviewClass] = useState(false);
+  const preview = previewClass ? classSeed : seed;
+  const storageKey = rust ? "rustpy2wheel-rust-draft" : "workspace";
+  const [draft, setDraft] = useState(() => restore(storageKey, seed));
+  const [beforeSample, setBeforeSample] = useState<typeof initial | null>(null);
+  const [target, setTarget] = useState<Target | null>();
+  // Runners that predate language negotiation accept Python only.
+  const supported = !!target && (target.languages ?? ["python"]).includes(mode);
+  const [job, setJob] = useState<Job | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const leaveEditor = useRef(false);
@@ -128,42 +263,36 @@ function App() {
     sending ||
     (!!draft.jobId && (!job || !["failed", "ready"].includes(job.status)));
   useEffect(() => {
-    document.documentElement.lang = language;
+    const previous = readDraft(storageKey);
+    const now = Date.now();
+    const until = previous.source === draft.source && previous.until && previous.until > now
+      ? previous.until : now + 86400000;
+    const saved = { ...draft, until };
     try {
-      localStorage.setItem("py2wheel-language", language);
+      sessionStorage.setItem(storageKey, JSON.stringify(saved));
+      unsavedDrafts.delete(storageKey);
     } catch {
-      // The current selection still works if browser storage is unavailable.
-    }
-  }, [language]);
-  useEffect(() => {
-    let until = Date.now() + 86400000;
-    try {
-      const previous = JSON.parse(sessionStorage.getItem("workspace") || "{}");
-      if (previous.source === draft.source && previous.until > Date.now()) {
-        until = previous.until;
-      }
-    } catch {
-      /* A fresh draft replaces unreadable browser data. */
-    }
-    try {
-      sessionStorage.setItem("workspace", JSON.stringify({ ...draft, until }));
-    } catch {
-      return;
+      unsavedDrafts.set(storageKey, saved);
     }
     const timer = setTimeout(
-      () => sessionStorage.removeItem("workspace"),
+      () => {
+        unsavedDrafts.delete(storageKey);
+        try { sessionStorage.removeItem(storageKey); } catch { /* Storage is optional. */ }
+      },
       Math.max(0, until - Date.now()),
     );
     return () => clearTimeout(timer);
-  }, [draft]);
+  }, [draft, storageKey]);
   useEffect(() => {
-    fetch("/api/target")
+    const controller = new AbortController();
+    fetch("/api/target", { signal: controller.signal })
       .then((r) => {
         if (!r.ok) throw Error();
         return r.json();
       })
-      .then((x) => setTarget(x.target))
-      .catch(() => setNotice("runnerUnavailable"));
+      .then((item: Target) => setTarget(item))
+      .catch(() => { if (!controller.signal.aborted) setTarget(null); });
+    return () => controller.abort();
   }, []);
   useEffect(() => {
     if (!draft.jobId || sending) return;
@@ -216,8 +345,15 @@ function App() {
     setJob(null);
     setNotice(null);
   }
+  function useExample(next: typeof initial) {
+    if (draft.source === next.source && draft.file === next.file && draft.name === next.name) return;
+    const isExample = [seed, classSeed].some(item =>
+      item.source === draft.source && item.file === draft.file && item.name === draft.name);
+    if (!isExample) setBeforeSample(draft);
+    edit(next);
+  }
   async function submit() {
-    if (busy) return;
+    if (busy || !supported) return;
     if (!draft.source.trim()) {
       setNotice("emptySource");
       return;
@@ -231,7 +367,7 @@ function App() {
       const r = await fetch("/api/jobs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, module: draft.name, source: draft.source }),
+        body: JSON.stringify({ id, module: draft.name, source: draft.source, language: mode }),
       });
       if (!r.ok) {
         if (r.status >= 500) throw Error();
@@ -259,49 +395,8 @@ function App() {
     field.setSelectionRange(start, start + (chars[column - 1]?.length ?? 0));
   }
   return (
-    <>
-      <header>
-        <div className="top">
-          <strong className="brand">
-            <span className="wheel-mark" aria-hidden="true" /> Py2Wheel
-          </strong>
-          <nav aria-label={text.navigation}>
-            <a href="#workspace">{text.workspace}</a>
-            <a href="#guide">{text.guideTitle} ↗</a>
-            <select
-              className="language"
-              aria-label={text.language}
-              value={language}
-              onChange={(e) =>
-                setLanguage(e.target.value === "en" ? "en" : "th")
-              }
-            >
-              <option value="th" lang="th">
-                ไทย
-              </option>
-              <option value="en" lang="en">
-                English
-              </option>
-            </select>
-          </nav>
-        </div>
-      </header>
-      <main>
-        <div className="intro">
-          <div className="intro-copy">
-            <h1 lang="en">
-              Python{" "}
-              <span className="convert" aria-label="to">
-                →
-              </span>{" "}
-              Wheel
-            </h1>
-            <p>{text.tagline}</p>
-          </div>
-          <div className="disc-art" aria-hidden="true" />
-        </div>
         <div className="layout">
-          <section id="workspace" aria-label={text.builder}>
+          <section className="workspace-panel" aria-label={text.builder}>
             <div className="source-head">
               <h2>{text.editor}</h2>
               <div>
@@ -316,26 +411,18 @@ function App() {
                     {language === "th" ? "คืนร่างเดิม" : "Restore draft"}
                   </button>
                 )}
-                <button
-                  disabled={busy}
-                  onClick={() => {
-                    if (
-                      draft.source !== example ||
-                      draft.file !== initial.file ||
-                      draft.name !== initial.name
-                    )
-                      setBeforeSample(draft);
-                    edit(initial);
-                  }}
-                >
-                  {text.restoreExample}
+                <button disabled={busy} onClick={() => useExample(seed)}>
+                  {text.functionExample}
+                </button>
+                <button disabled={busy} onClick={() => useExample(classSeed)}>
+                  {text.classExample}
                 </button>
               </div>
             </div>
             <div className="editor">
               <div className="toolbar">
                 <strong>
-                  <i>py</i> {draft.file}
+                  <i>{rust ? "rs" : "py"}</i> {draft.file}
                 </strong>
                 <button disabled={busy} onClick={() => upload.current?.click()}>
                   ↑ {text.openFile}
@@ -343,7 +430,7 @@ function App() {
               </div>
               <input
                 type="file"
-                accept=".py"
+                accept={rust ? ".rs" : ".py"}
                 hidden
                 ref={upload}
                 onChange={async (e) => {
@@ -352,7 +439,7 @@ function App() {
                   if (!f) return;
                   if (
                     f.size > 192 * 1024 ||
-                    !f.name.toLowerCase().endsWith(".py")
+                    !f.name.toLowerCase().endsWith(rust ? ".rs" : ".py")
                   ) {
                     setNotice("invalidFile");
                     return;
@@ -373,7 +460,7 @@ function App() {
                 </pre>
                 <div className="editing">
                   <pre className="ink" aria-hidden="true" ref={ink}>
-                    <PythonInk source={draft.source} />
+                    <SourceInk source={draft.source} mode={mode} />
                     {"\n"}
                   </pre>
                   <textarea
@@ -451,15 +538,18 @@ function App() {
                     ? "Tab ย่อหน้า · Shift+Tab ลด · Esc แล้ว Tab ออกจาก editor"
                     : "Tab indent · Shift+Tab outdent · Esc then Tab to leave"}
                 </span>
-                <span>Python</span>
+                <span>{rust ? "Rust" : "Python"}</span>
                 <span>UTF-8</span>
               </div>
             </div>
-            {draft.source === example && (
+            {draft.source === seed.source && (
               <p className="sample">
-                {text.example} <code>count_defects([0.1, 0.85, 0.9], 0.8)</code>{" "}
-                → <b>2</b>
+                {text.example} <code>{rust ? "add(2, 3)" : "count_defects([0.1, 0.85, 0.9], 0.8)"}</code>{" "}
+                → <b>{rust ? 5 : 2}</b>
               </p>
+            )}
+            {draft.source === classSeed.source && (
+              <p className="sample">{text.example} <code>Inspector(0.8).is_defect(0.9)</code> → <b>True</b></p>
             )}
             <form
               onSubmit={(e) => {
@@ -471,6 +561,8 @@ function App() {
                 {text.moduleName}
                 <input
                   required
+                  pattern={rust ? "[a-z]([a-z0-9_]{0,62}[a-z0-9])?" : undefined}
+                  title={rust ? text.notices.invalidModule : undefined}
                   disabled={busy}
                   value={draft.name}
                   onChange={(e) => edit({ name: e.target.value })}
@@ -478,12 +570,14 @@ function App() {
               </label>
               <label>
                 {text.target}
-                <output>{target || text.loadingTarget}</output>
+                <output>{target?.target ?? (target === null ? text.notices.runnerUnavailable : text.loadingTarget)}</output>
+                {target?.runner && <small>{target.runner}</small>}
               </label>
-              <button className="primary" disabled={busy || !target}>
+              <button className="primary" disabled={busy || !supported}>
                 {busy ? text.busy : `${text.build} →`}
               </button>
             </form>
+            {target && !supported && <p role="alert">{text.unsupported(rust ? "Rust" : "Python")}</p>}
             {notice && <p role="alert">{text.notices[notice]}</p>}
             {job && (
               <section className="result" aria-live="polite">
@@ -493,7 +587,7 @@ function App() {
                     <label htmlFor="build-progress">
                       {job.status === "building"
                         ? {
-                            cargo: "Cargo check",
+                            cargo: rust ? "Cargo build" : "Cargo check",
                             package: "Maturin build",
                             export:
                               language === "th"
@@ -527,15 +621,15 @@ function App() {
                       )}
                     </p>
                     <pre lang="en">{job.error}</pre>
-                    {/GeneratorExp|ListComp|SetComp|DictComp/.test(
+                    {!rust && /GeneratorExp|ListComp|SetComp|DictComp/.test(
                       job.error,
                     ) ? (
                       <p>
                         {text.comprehension}{" "}
-                        <a href="#loops">{text.loopExample}</a>
+                        <a href="?page=guide&mode=python#loops">{text.loopExample}</a>
                       </p>
                     ) : (
-                      <a href="#guide">{text.guideHelp} ↑</a>
+                      <a href={"?page=guide&mode=" + mode + "#errors"}>{text.guideHelp} →</a>
                     )}
                   </>
                 )}
@@ -577,12 +671,16 @@ function App() {
                             ? "เรียกใช้ใน Python"
                             : "Use in Python"}
                         </h3>
-                        <p>
+                        {!rust && <p>
                           {language === "th"
-                            ? "เปลี่ยนค่าอาร์กิวเมนต์ตัวอย่างให้เหมาะกับแต่ละฟังก์ชัน"
-                            : "Replace the sample arguments with values appropriate for each function."}
-                        </p>
-                        <pre>{job.usage}</pre>
+                            ? "เปลี่ยนค่าอาร์กิวเมนต์ตัวอย่างให้เหมาะกับโค้ดของคุณ"
+                            : "Replace the sample arguments with values appropriate for your code."}
+                        </p>}
+                        <pre>{rust && draft.source.trim() === rustInitial.source
+                          ? `from ${job.module} import add\nprint(add(2, 3))`
+                          : rust && draft.source.trim() === classSeed.source
+                          ? `from ${job.module} import Inspector\n\ninspector = Inspector.from_percent(80.0)\nprint(inspector.is_defect(0.9))\ninspector.set_threshold(0.95)\nprint(inspector.is_defect(0.9))\nprint(Inspector.valid_score(0.9))`
+                          : job.usage}</pre>
                       </div>
                     )}
                   </>
@@ -591,9 +689,26 @@ function App() {
             )}
           </section>
           <div>
-            <Guide text={text} />
-            <History
+            <aside id="guide" className="guide-preview">
+              <h2>{text.guideTitle}</h2>
+              <div className="preview-picker" role="group" aria-label={text.example}>
+                <button type="button" aria-pressed={!previewClass} onClick={() => setPreviewClass(false)}>{text.functionExample}</button>
+                <button type="button" aria-pressed={previewClass} onClick={() => setPreviewClass(true)}>{text.classExample} · OOP</button>
+              </div>
+              <p>{previewClass
+                ? (language === "th" ? "Inspector จำเกณฑ์ของแต่ละตัว แล้วใช้ is_defect ตรวจคะแนน" : "Each Inspector keeps its own cutoff and checks scores with is_defect.")
+                : rust ? (language === "th" ? "add รับจำนวนเต็มสองตัวแล้วคืนผลบวกให้ Python" : "add returns the sum of two integers to Python.")
+                : (language === "th" ? "count_defects นับคะแนนที่มากกว่าหรือเท่ากับเกณฑ์" : "count_defects counts scores at or above the cutoff.")}</p>
+              <figure className="source-preview">
+                <figcaption>{preview.file}</figcaption>
+                <CodeSample mode={mode}>{preview.source}</CodeSample>
+              </figure>
+              <p><a href={"?page=guide&mode=" + mode}>{language === "th" ? "อ่านคู่มือฉบับเต็ม" : "Read the full guide"} →</a></p>
+            </aside>
+            {target && <History
               language={language}
+              mode={mode}
+              supported={supported}
               draft={draft}
               busy={busy}
               open={(d) => {
@@ -601,11 +716,9 @@ function App() {
                 edit(d);
                 editor.current?.focus();
               }}
-            />
+            />}
           </div>
         </div>
-      </main>
-    </>
   );
 }
 

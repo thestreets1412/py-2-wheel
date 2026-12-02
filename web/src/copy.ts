@@ -1,4 +1,5 @@
 export type Language = "th" | "en";
+export type SourceLanguage = "python" | "rust";
 
 export const copy = {
   th: {
@@ -6,12 +7,26 @@ export const copy = {
     language: "ภาษา",
     workspace: "พื้นที่ทำงาน",
     tagline:
-      "แปลงฟังก์ชัน Python เป็น native wheel (.whl) ที่คอมไพล์จาก Rust แล้วติดตั้งได้ด้วย pip",
+      "เขียนฟังก์ชันหรือคลาส เลือกชื่อโมดูล แล้วนำ wheel ไปติดตั้งด้วย pip บน Windows",
+    modeLabel: "ภาษาของซอร์สโค้ด",
+    unsupported: (name: string) => `เครื่อง build นี้ยังไม่รองรับ ${name} ให้ใช้ runner รุ่นที่รองรับแล้วรีเฟรชหน้านี้`,
+    rust: {
+      source: "ซอร์สโค้ด Rust", openFile: "เปิดไฟล์ .rs",
+      invalidFile: "เลือกไฟล์ .rs ขนาดไม่เกิน 192 KiB",
+      checking: "กำลังตรวจ Rust",
+      emptySource: "กรุณาใส่ซอร์สโค้ด Rust",
+      guide: [
+        ["เปิดให้ Python เรียกฟังก์ชัน", "ใส่ `#[pyfunction]` เหนือฟังก์ชัน และระบุชนิดของพารามิเตอร์กับค่าคืน"],
+        ["สร้างคลาส Inspector", "ใส่ `#[pyclass]` เหนือ struct และ `#[pymethods]` เหนือ impl ใช้ `#[new]` กำหนดวิธีสร้าง instance"],
+        ["สร้างจากไฟล์เดียว", "ใส่คลาสและฟังก์ชันในไฟล์ .rs เดียว เครื่อง build จัดเตรียมโมดูล PyO3 และ Cargo manifest ให้"],
+      ],
+    },
     builder: "เครื่องมือสร้าง wheel",
     editor: "ตัวแก้ไขโค้ด",
     source: "ซอร์สโค้ด Python",
     example: "ตัวอย่าง",
-    restoreExample: "ใช้โค้ดตัวอย่าง",
+    functionExample: "ตัวอย่างฟังก์ชัน",
+    classExample: "ตัวอย่างคลาส",
     openFile: "เปิดไฟล์ .py",
     moduleName: "ชื่อโมดูล",
     target: "ติดตั้ง wheel ได้บน",
@@ -25,8 +40,8 @@ export const copy = {
         "ระบุชนิดของพารามิเตอร์และค่าคืน เช่น `str`, `int` และ `list[float]` สมาชิกใน list ต้องเป็นชนิดเดียวกัน",
       ],
       [
-        "แยกส่วนคำนวณออกมา",
-        "อ่านไฟล์และเตรียมข้อมูลใน Python เดิม แล้วส่งตัวเลข ข้อความ หรือรายการเข้าฟังก์ชัน",
+        "เก็บค่าแยกแต่ละ instance",
+        "กำหนด field บน `self` ใน `__init__` แล้วอ่านหรือแก้ค่าผ่านเมธอด เว้น type annotation ของ `self` และ `cls`",
       ],
       [
         "ใช้ลูปสะสมค่า",
@@ -73,12 +88,26 @@ export const copy = {
     language: "Language",
     workspace: "Workspace",
     tagline:
-      "Turn Python functions into Rust-powered native wheels (.whl) you can install with pip.",
+      "Write a function or class, name your module, and install the wheel on Windows with pip.",
+    modeLabel: "Source language",
+    unsupported: (name: string) => `This runner does not support ${name}. Start a compatible runner and refresh this page.`,
+    rust: {
+      source: "Rust source", openFile: "Open .rs file",
+      invalidFile: "Choose a .rs file no larger than 192 KiB.",
+      checking: "Checking Rust",
+      emptySource: "Enter some Rust source code.",
+      guide: [
+        ["Expose a function to Python", "Place `#[pyfunction]` above the function and specify its parameter and return types."],
+        ["Build the Inspector class", "Mark the struct with `#[pyclass]` and the impl with `#[pymethods]`. Define the constructor with `#[new]`."],
+        ["Work in one source file", "Put classes and functions in a single .rs file. The runner supplies the PyO3 module and Cargo manifest."],
+      ],
+    },
     builder: "Wheel builder",
     editor: "Source editor",
     source: "Python source",
     example: "Example",
-    restoreExample: "Use sample code",
+    functionExample: "Function example",
+    classExample: "Class example",
     openFile: "Open .py file",
     moduleName: "Module name",
     target: "Wheel runs on",
@@ -92,8 +121,8 @@ export const copy = {
         "Annotate every parameter and return value, such as `str`, `int`, and `list[float]`. Use the same type for every item in a list.",
       ],
       [
-        "Isolate the computation",
-        "Read files and prepare data in your existing Python code. Pass numbers, strings, or lists into the function you want to compile.",
+        "Keep state on each instance",
+        "Assign fields on `self` in `__init__`, then read or update them in methods. Leave `self` and `cls` unannotated.",
       ],
       [
         "Accumulate values in a loop",

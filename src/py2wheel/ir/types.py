@@ -11,6 +11,7 @@ class Type(str, Enum):
     FLOATS = "list[float]"
     BOOLS = "list[bool]"
     RANGE = "range"  # internal iterator only
+    SELF = "Self"  # result of a native class factory
 
 
 ELEMENT = {Type.INTS: Type.INT, Type.FLOATS: Type.FLOAT, Type.BOOLS: Type.BOOL}

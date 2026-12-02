@@ -11,6 +11,15 @@ from ..config import WHEEL_PYTHON_MIN, module_name
 from ..ir.nodes import Module
 from .project import write_project
 
+WINDOWS_TARGET = "x86_64-pc-windows-msvc"
+WINDOWS_PLATFORM = "win_amd64"
+CROSS_IMAGE = "rustpy2wheel-cross:local"
+
+
+def cross_python_library() -> Path | None:
+    directory = os.getenv("PY2WHEEL_DOCKER_PYTHON_LIBS")
+    return Path(directory).resolve() if directory else None
+
 
 @dataclass(frozen=True)
 class BuildLog:
@@ -44,28 +53,56 @@ def run(stage: str, command: list[str], cwd: Path, report: Callable[[BuildLog], 
 
 def build(module: Module, name: str, output: Path, report: Callable[[BuildLog], None] | None = None) -> Path:
     module_name(name)
-    output = output.resolve()
-    output.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix="py2wheel-") as temp:
         root = Path(temp)
         write_project(root, module, name)
-        run("cargo check", ["cargo", "check", "--locked"], root, report)
-        run("maturin build", [sys.executable, "-I", "-m", "maturin", "build", "--locked", "--release",
-                              "--interpreter", sys.executable, "--out", "wheels"], root, report)
-        wheels = list((root / "wheels").glob("*.whl"))
-        if len(wheels) != 1:
-            raise RuntimeError(f"expected one wheel from Maturin, found {len(wheels)}")
-        expected_tag = "cp" + WHEEL_PYTHON_MIN.replace(".", "") + "-abi3"
-        _, python_tag, abi_tag, _ = wheels[0].stem.rsplit("-", 3)
-        if f"{python_tag}-{abi_tag}" != expected_tag:
-            raise RuntimeError(
-                f"expected a {expected_tag} wheel, got {wheels[0].name}. "
-                "Use a standard GIL-enabled CPython build host."
-            )
-        dest = output / wheels[0].name
-        # Stage on the destination volume so the final rename is atomic.
-        with TemporaryDirectory(prefix=".py2wheel-", dir=output) as staging:
-            artifact = Path(staging) / dest.name
-            shutil.copyfile(wheels[0], artifact)
-            os.replace(artifact, dest)
+        if cross_python_library() is None:
+            run("cargo check", ["cargo", "check", "--locked"], root, report)
+        return package_wheel(root, name, output, report)
+
+
+def cross_command(root: Path, libraries: Path) -> list[str]:
+    if not (libraries / "python3.lib").is_file():
+        raise ValueError(f"Windows Python import library missing: {libraries / 'python3.lib'}")
+    return [
+        "docker", "run", "--rm", "--platform", "linux/amd64", "--entrypoint", "maturin",
+        "--mount", f"type=bind,source={root},target=/crate",
+        "--mount", f"type=bind,source={libraries},target=/python-libs,readonly",
+        "--mount", "type=volume,source=rp2w-xwin-cache,target=/root/.cache/cargo-xwin",
+        "--mount", "type=volume,source=rp2w-cross-registry,target=/root/.cargo/registry",
+        "--workdir", "/crate", "--env", "PYO3_CROSS_LIB_DIR=/python-libs",
+        "--env", f"PYO3_CROSS_PYTHON_VERSION={WHEEL_PYTHON_MIN}", CROSS_IMAGE,
+        "build", "--locked", "--release", "--target", WINDOWS_TARGET, "--out", "wheels",
+    ]
+
+
+def package_wheel(root: Path, name: str, output: Path, report: Callable[[BuildLog], None] | None) -> Path:
+    """Package a prepared crate, validate its ABI, and publish the artifact atomically."""
+    output = output.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    libraries = cross_python_library()
+    if libraries is None:
+        command = [sys.executable, "-I", "-m", "maturin", "build", "--locked", "--release",
+                   "--interpreter", sys.executable, "--out", "wheels"]
+    else:
+        command = cross_command(root, libraries)
+    run("maturin build", command, root, report)
+    wheels = list((root / "wheels").glob("*.whl"))
+    if len(wheels) != 1:
+        raise RuntimeError(f"expected one wheel from Maturin, found {len(wheels)}")
+    expected_tag = "cp" + WHEEL_PYTHON_MIN.replace(".", "") + "-abi3"
+    _, python_tag, abi_tag, platform_tag = wheels[0].stem.rsplit("-", 3)
+    if f"{python_tag}-{abi_tag}" != expected_tag:
+        raise RuntimeError(
+            f"expected a {expected_tag} wheel, got {wheels[0].name}. "
+            "Use a standard GIL-enabled CPython build host."
+        )
+    if libraries is not None and platform_tag != WINDOWS_PLATFORM:
+        raise RuntimeError(f"expected a {WINDOWS_PLATFORM} wheel, got {wheels[0].name}")
+    dest = output / wheels[0].name
+    # Stage on the destination volume so the final rename is atomic.
+    with TemporaryDirectory(prefix=".py2wheel-", dir=output) as staging:
+        artifact = Path(staging) / dest.name
+        shutil.copyfile(wheels[0], artifact)
+        os.replace(artifact, dest)
     return dest

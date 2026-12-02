@@ -10,7 +10,8 @@ from importlib.metadata import version
 from tempfile import TemporaryDirectory
 from pathlib import Path
 
-from py2wheel.build.wheel import build
+from py2wheel.build.wheel import CROSS_IMAGE, build, cross_python_library
+from py2wheel.build.rust import build_rust
 from py2wheel.benchmark import sample
 from py2wheel.compiler import analyze
 from py2wheel.config import MATURIN_VERSION, PYO3_VERSION
@@ -21,11 +22,21 @@ DAY = 86400
 
 def usage_example(module, name):
     lines = [f"import {name} as native", ""]
+    def arguments(signature):
+        return ", ".join(f"{param}={sample(typ, 3)!r}" for param, typ in signature.params)
+
     for function in module.functions:
         signature = function.signature
-        arguments = ", ".join(f"{param}={sample(typ, 3)!r}" for param, typ in signature.params)
-        call = f"native.{signature.name}({arguments})"
+        call = f"native.{signature.name}({arguments(signature)})"
         lines.append(call if signature.result.value == "None" else f"print({call})")
+    for cls in module.classes:
+        owner = f"native.{cls.name}"
+        lines.append(f"instance = {owner}({arguments(cls.constructor.signature)})")
+        for method in cls.methods:
+            sig = method.function.signature
+            receiver = "instance" if method.kind == "instance" else owner
+            call = f"{receiver}.{sig.name}({arguments(sig)})"
+            lines.append(call if sig.result.value == "None" else f"print({call})")
     return "\n".join(lines)
 
 
@@ -35,9 +46,13 @@ class Workspace:
         self.pool = pool
         self.target = target
         self.versions = {"py2wheel": version("py2wheel"), "pyo3": PYO3_VERSION, "maturin": MATURIN_VERSION}
+        rustc = ["rustc", "--version"]
+        if cross_python_library() is not None:
+            rustc = ["docker", "run", "--rm", "--platform", "linux/amd64", "--entrypoint", "rustc",
+                     CROSS_IMAGE, "--version"]
         try:
             self.versions["rustc"] = subprocess.check_output(
-                ["rustc", "--version"], text=True, timeout=10
+                rustc, text=True, timeout=10
             ).strip()
         except (OSError, subprocess.SubprocessError):
             self.versions["rustc"] = "unavailable"
@@ -77,15 +92,19 @@ class Workspace:
             db.execute("UPDATE jobs SET source=NULL WHERE source_until<=? AND source IS NOT NULL", (now,))
             db.execute("DELETE FROM sessions WHERE expires<=?", (now,))
 
-    def submit(self, key, owner, name, source):
+    def submit(self, key, owner, name, source, language="python"):
         now = time.time()
-        job = dict(id=key, module=name, status="queued", expires=now + DAY, target=self.target, versions=self.versions)
+        job = dict(id=key, module=name, language=language, status="queued", expires=now + DAY,
+                   target=self.target, versions=self.versions)
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             old = db.execute("SELECT owner,data,source FROM jobs WHERE id=?", (key,)).fetchone()
             if old:
-                if old["owner"] == owner and old["source"] == source and json.loads(old["data"])["module"] == name and json.loads(old["data"])["expires"] > now:
-                    return json.loads(old["data"])
+                previous = json.loads(old["data"])
+                previous.setdefault("language", "python")
+                if (old["owner"] == owner and old["source"] == source and previous["module"] == name
+                        and previous["language"] == language and previous["expires"] > now):
+                    return previous
                 raise RuntimeError("Job ID unavailable")
             if db.execute("SELECT 1 FROM jobs WHERE json_extract(data,'$.status') IN ('queued','checking','building')").fetchone():
                 raise RuntimeError("Runner busy")
@@ -106,18 +125,23 @@ class Workspace:
     def compile(self, job, source):
         try:
             self.update(job, status="checking")
-            module = analyze(source, "source.py")
+            name = job["module"]
+            if job.get("language", "python") == "rust":
+                builder, build_input, usage = build_rust, source, f"import {name} as native"
+            else:
+                module = analyze(source, "source.py")
+                builder, build_input, usage = build, module, usage_example(module, name)
             self.update(job, status="building", stage="cargo")
             def finished(log):
                 if log.exit_code == 0:
-                    self.update(job, stage="package" if log.stage == "cargo check" else "export")
+                    self.update(job, stage="export" if log.stage == "maturin build" else "package")
 
             with TemporaryDirectory(prefix="py2wheel-output-") as directory:
-                wheel = build(module, job["module"], Path(directory), finished)
+                wheel = builder(build_input, name, Path(directory), finished)
                 artifact = wheel.read_bytes()
                 self.update(job, artifact, status="ready", filename=wheel.name,
                             sha256=hashlib.sha256(artifact).hexdigest(), expires=time.time() + DAY,
-                            usage=usage_example(module, job["module"]))
+                            usage=usage)
         except CompileError as exc:
             self.update(job, status="failed", error=exc.message, line=exc.line, column=exc.column)
         except Exception as exc:

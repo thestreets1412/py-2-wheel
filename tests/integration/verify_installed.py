@@ -53,6 +53,23 @@ assert native.batch_band([], 0.8) == 0
 assert native.batch_band([1.0] * 8, 0.8) == 2
 
 reference = trusted_fixture(Path(sys.argv[1]))
+def exercise_inspector(cls):
+    strict = cls.from_percent(percent=80.0)
+    relaxed = cls(threshold=0.5)
+    assert type(strict) is cls
+    assert cls.valid_score(1.0) and not relaxed.valid_score(1.1)
+    assert not strict.is_defect(0.7) and relaxed.is_defect(score=0.7)
+    assert strict.set_threshold(0.6) is None and strict.is_defect(0.7)
+    relaxed.threshold = 0.9
+    assert strict.threshold == 0.6 and not relaxed.is_defect(0.7)
+
+
+assert inspect.ismethoddescriptor(native.Inspector.is_defect)
+for cls in (native.Inspector, trusted_fixture(Path(__file__).resolve().parents[2] / "examples/inspector.py").Inspector):
+    exercise_inspector(cls)
+raises(TypeError, native.Inspector, "invalid")
+raises(TypeError, setattr, native.Inspector(0.5), "threshold", "invalid")
+
 rng = random.Random(42)
 lo, hi = -(2**63), 2**63 - 1
 bounds = [lo, lo + 1, -2**53 - 1, -7, -1, 0, 1, 3, 2**53 + 1, hi]

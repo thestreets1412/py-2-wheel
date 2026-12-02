@@ -22,6 +22,7 @@ class Parser:
     def __init__(self, path: str):
         self.path = path
         self.lines: list[str] = []
+        self.classes: dict[str, ast.ClassDef] = {}
 
     def error(self, node: ast.AST, message: str) -> NoReturn:
         # AST offsets are UTF-8 bytes; publish a one-based Unicode character column.
@@ -42,6 +43,35 @@ class Parser:
         if not name.isascii() or keyword.iskeyword(name) or name in RESERVED or name.startswith("__"):
             self.error(node, f"unsupported or reserved name '{name}'")
 
+    def signature(self, node: ast.FunctionDef, kind: str = "function", owner: str = "") -> Signature:
+        args = node.args
+        if (args.defaults or args.kwonlyargs or args.posonlyargs or args.vararg or args.kwarg
+                or getattr(node, "type_params", ()) or node.type_comment):
+            self.error(node, "generic, optional and special parameters are unsupported")
+        parameters = args.args
+        receiver = {"constructor": "self", "instance": "self", "class": "cls"}.get(kind)
+        if receiver:
+            if not parameters or parameters[0].arg != receiver or parameters[0].annotation:
+                self.error(node, f"expected an unannotated '{receiver}' as the first parameter")
+            parameters = parameters[1:]
+        params = []
+        for arg in parameters:
+            self.identifier(arg.arg, arg)
+            if (arg.arg[0].isupper() or arg.arg in {"self", "Self", "super", "crate", "_", receiver}
+                    or arg.type_comment):
+                self.error(arg, "unsupported binding parameter")
+            if any(name == arg.arg for name, _ in params):
+                self.error(arg, f"duplicate parameter '{arg.arg}'")
+            params.append((arg.arg, self.annotation(arg.annotation, arg)))
+        if (kind == "class" and isinstance(node.returns, ast.Constant)
+                and node.returns.value == owner):
+            result = Type.SELF
+        else:
+            result = self.annotation(node.returns, node)
+        if kind == "constructor" and result != Type.NONE:
+            self.error(node, "__init__ must return None")
+        return Signature(node.name, tuple(params), result)
+
     def parse(self, source: str) -> dict[str, tuple[Signature, ast.FunctionDef]]:
         self.lines = source.replace("\r\n", "\n").replace("\r", "\n").split("\n")
         try:
@@ -49,25 +79,21 @@ class Parser:
         except SyntaxError as exc:
             raise CompileError(self.path, exc.lineno or 1, exc.offset or 1, exc.msg) from exc
         table = {}
+        self.classes = {}
         for node in body_without_docstring(tree.body):
-            if not isinstance(node, ast.FunctionDef):
-                self.error(node, "only plain function definitions are supported at module scope")
+            if not isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+                self.error(node, "expected a typed function or class definition at module scope")
             self.identifier(node.name, node)
-            if node.name in table:
-                self.error(node, f"duplicate function '{node.name}'")
-            args = node.args
-            if (node.decorator_list or args.defaults or args.kwonlyargs or args.posonlyargs
-                    or args.vararg or args.kwarg or getattr(node, "type_params", ()) or node.type_comment):
-                self.error(node, "decorators, generic, optional and special parameters are unsupported")
-            params = []
-            for arg in args.args:
-                self.identifier(arg.arg, arg)
-                if arg.arg[0].isupper() or arg.arg in {"self", "Self", "super", "crate", "_"} or arg.type_comment:
-                    self.error(arg, "unsupported binding parameter")
-                if any(name == arg.arg for name, _ in params):
-                    self.error(arg, f"duplicate parameter '{arg.arg}'")
-                params.append((arg.arg, self.annotation(arg.annotation, arg)))
-            table[node.name] = Signature(node.name, tuple(params), self.annotation(node.returns, node)), node
-        if not table:
-            raise CompileError(self.path, 1, 1, "expected at least one typed function")
+            if node.name in table or node.name in self.classes:
+                self.error(node, f"duplicate definition '{node.name}'")
+            if isinstance(node, ast.ClassDef):
+                if node.bases or node.keywords or node.decorator_list or getattr(node, "type_params", ()):
+                    self.error(node, "inheritance, class decorators and generic classes are unsupported")
+                self.classes[node.name] = node
+            else:
+                if node.decorator_list:
+                    self.error(node, "decorators on module functions are unsupported")
+                table[node.name] = self.signature(node), node
+        if not table and not self.classes:
+            raise CompileError(self.path, 1, 1, "expected at least one typed function or class")
         return table

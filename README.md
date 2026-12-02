@@ -2,7 +2,7 @@
 
 Write Python. Compile to Rust. Deploy as a Wheel.
 
-Py2Wheel เป็นคอมไพเลอร์ AOT สำหรับฟังก์ชัน Python ที่ระบุชนิดข้อมูล เครื่องมือจะแปลงซอร์สเป็น typed IR สร้างโค้ด Rust และ PyO3 bindings แล้วใช้ Cargo กับ Maturin สร้าง wheel ที่เรียกใช้จาก Python ได้โดยตรง
+Py2Wheel เป็นคอมไพเลอร์ AOT สำหรับฟังก์ชันและคลาส Python ที่ระบุชนิดข้อมูล เครื่องมือจะแปลงซอร์สเป็น typed IR สร้างโค้ด Rust และ PyO3 bindings แล้วใช้ Cargo กับ Maturin สร้าง wheel ที่เรียกใช้จาก Python ได้โดยตรง
 
 ## ติดตั้งบนเครื่อง build
 
@@ -73,7 +73,7 @@ wheel = build_wheel("examples/inspection.py", "inspection_native", "dist")
 
 ## ขอบเขตของ MVP
 
-### ทดลองเว็บบน localhost (Phase C)
+### ทดลองเว็บ rustpy2wheel บน localhost
 
 ที่โฟลเดอร์โปรเจกต์ ใช้ environment ที่ติดตั้ง Py2Wheel และเครื่องมือ build ตามขั้นตอนข้างต้น พร้อม Node.js 22.12 ขึ้นไป
 
@@ -84,7 +84,56 @@ npm --prefix web run build
 .\.venv\Scripts\python.exe web/server.py
 ~~~
 
-เปิด [Py2Wheel บน localhost](http://127.0.0.1:8766) แก้ตัวอย่างหรือเลือกไฟล์ .py ตั้งชื่อโมดูลแล้วกดสร้าง wheel ได้เลย หน้าเว็บแสดงรุ่น Python และแพลตฟอร์มที่ติดตั้งไฟล์ได้ งานหนึ่งได้ wheel หนึ่งไฟล์สำหรับใช้ข้ามรุ่น รวมถึง 3.11, 3.12, 3.13, 3.14, 3.15 และ 3.16 รุ่นทดลอง ดู [ผลทดสอบแยกตามรุ่น](docs/verification.md)
+เปิด [rustpy2wheel บน localhost](http://127.0.0.1:8766) แล้วเลือกโหมดในหน้า builder
+
+- **Python → Wheel** แก้ตัวอย่างหรือเปิดไฟล์ .py ตั้งชื่อโมดูล แล้วกดสร้าง wheel หน้าเว็บแสดงแพลตฟอร์มและรุ่น Python ที่ติดตั้งไฟล์ได้ [ผลทดสอบแยกตามรุ่น](docs/verification.md)
+- **Rust → Wheel** แก้ตัวอย่าง PyO3 หรือเปิดไฟล์ .rs ของตัวเอง ตั้งชื่อโมดูล แล้วกดสร้าง wheel บน runner ในเครื่อง เมื่อพร้อมให้ดาวน์โหลดไฟล์และใช้คำสั่งติดตั้งที่แสดงใต้ผลลัพธ์ หากคอมไพล์ผิด กดบรรทัดและคอลัมน์เพื่อกลับไปแก้ซอร์สได้
+
+ทั้งสองโหมดมีปุ่ม **ตัวอย่างฟังก์ชัน** และ **ตัวอย่างคลาส** ลองเลือกตัวอย่างคลาสแล้วสร้าง wheel ด้วยชื่อโมดูลเริ่มต้น `inspector_native` เมื่อติดตั้งแล้วเรียกจาก Python ได้ดังนี้
+
+~~~python
+from inspector_native import Inspector
+
+strict = Inspector.from_percent(80.0)
+relaxed = Inspector(0.5)
+assert not strict.is_defect(0.7) and relaxed.is_defect(0.7)
+strict.set_threshold(0.6)
+assert strict.is_defect(0.7) and relaxed.threshold == 0.5
+~~~
+
+ดูซอร์สตัวอย่าง [Python](examples/inspector.py), [Rust](examples/rust2wheel/inspector.rs) และ [ขอบเขตคลาสที่คอมไพล์จาก Python ได้](docs/supported_syntax.md#classes-and-methods)
+
+สองโหมดแยกร่างและงานล่าสุดของแต่ละภาษาในแท็บเดิม รีเฟรชหรือสลับโหมดแล้วกลับมาดูงานต่อได้ ประวัติสมาชิกแสดงตามภาษาที่เลือก เมื่อเชื่อมกับ runner รุ่นเก่าที่รองรับเฉพาะ Python หน้า Rust จะแจ้งให้เปลี่ยน runner ก่อนส่งงาน
+
+#### ส่งงาน Rust ผ่าน API บน localhost
+
+ใช้ runner บนเครื่องส่วนตัวกับ Rust source ที่เชื่อถือได้ ตัวอย่างนี้อ่าน [add.rs](examples/rust2wheel/add.rs) จากราก repo โมดูล PyO3 และ dependency ที่ล็อกเวอร์ชันไว้จัดเตรียมโดย runner
+
+~~~powershell
+$baseUrl = 'http://127.0.0.1:8766'
+if ('rust' -notin (Invoke-RestMethod "$baseUrl/api/target").languages) {
+    throw 'Restart web/server.py from the Phase 3 checkout to enable Rust builds.'
+}
+$requestBody = @{
+    id = [guid]::NewGuid().ToString('N')
+    language = 'rust'
+    module = 'math_native'
+    source = Get-Content -Raw -Encoding utf8 examples/rust2wheel/add.rs
+} | ConvertTo-Json
+$job = Invoke-RestMethod "$baseUrl/api/jobs" -Method Post -SessionVariable wheelSession -Body ([Text.Encoding]::UTF8.GetBytes($requestBody)) -ContentType 'application/json'
+$jobUrl = "$baseUrl/api/jobs/$($job.id)"
+while ($job.status -in 'queued', 'checking', 'building') {
+    Start-Sleep -Seconds 1
+    $job = Invoke-RestMethod $jobUrl -WebSession $wheelSession
+}
+if ($job.status -eq 'ready') {
+    Invoke-WebRequest "$jobUrl/wheel" -WebSession $wheelSession -OutFile $job.filename
+} else {
+    $job | Select-Object error, line, column
+}
+~~~
+
+`POST /api/jobs` และ `POST /api/history` รับ `language` เป็น `python` หรือ `rust` ค่าเริ่มต้นสำหรับคำขอและข้อมูลเดิมคือ `python` การอ่านงานและดาวน์โหลดใช้ session เดียวกับตอนส่งงาน ตำแหน่งข้อผิดพลาดของซอร์สเริ่มนับบรรทัดและคอลัมน์ที่ 1
 
 Guest สร้างงานจากหน้าแรกได้ทีละงาน ระบบเก็บ source ที่ส่งมา 24 ชั่วโมงนับจากส่งงาน และให้ดาวน์โหลด wheel 24 ชั่วโมงนับจาก build สำเร็จ ระบบแสดงเวลาหมดอายุและ SHA-256 ที่หน้าผลลัพธ์ สมาชิกบันทึก source เป็นรุ่น เปิดใน editor สร้าง wheel ใหม่ หรือลบรุ่นที่เลือกได้ บัญชี Google และ GitHub แยกกันตามรหัสผู้ใช้ของแต่ละบริการ
 

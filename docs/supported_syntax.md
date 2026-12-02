@@ -9,13 +9,23 @@
 | None | () | Python None |
 | list[int], list[float], list[bool] | Rc<Vec<T>> | Exact built-in list with exact element types |
 
-A module contains fully annotated, undecorated, synchronous functions, with optional module and function docstrings. Signatures use ordinary positional-or-keyword parameters. Native exports accept keywords from Python. Calls within compiled code use positional arguments and may refer to later definitions. Static checking rejects recursion, imports, globals, dynamic dispatch, comprehensions, attributes, slices, defaults, string annotations and user classes.
+A single module can export typed functions and classes together. Module functions are synchronous and undecorated. Native exports accept positional and keyword arguments from Python. Calls within compiled code use positional arguments and may refer to later definitions. Static checking rejects recursion, imports, global variables, dynamic dispatch, comprehensions, slices and default arguments.
 
 Identifiers are ASCII. Built-ins, type names and names starting with two underscores are reserved. Local names cannot shadow a module function. Binding parameters must begin with a lowercase letter or underscore and cannot be a lone underscore, self, super or crate. Extension names use up to 64 lowercase ASCII letters, digits and underscores, starting with a letter and ending with a letter or digit. Python keywords, Windows device names and reserved Cargo output names are rejected.
 
+## Classes and methods
+
+The [Inspector example](../examples/inspector.py) exports the same Python API as the [single-file PyO3 example](../examples/rust2wheel/inspector.rs).
+
+- A typed constructor starts with `def __init__(self, ...) -> None`. Omitting it gives the class a zero-argument constructor. Initialize each field on `self` before reading it and on every path that returns from the constructor.
+- Instance fields support `int`, `float`, `bool`, `str` and `None`. Each instance owns its values. Python callers can read and write these fields, and writes use the same type checks as method parameters.
+- Instance methods can update fields, call other instance methods on `self` and call module functions. The constructor can call module functions during initialization. Method parameters and results also support the list types in the table above.
+- A `@classmethod` starts with `cls`. A factory uses the quoted class name as its return annotation and returns `cls(...)`. A `@staticmethod` accepts ordinary typed parameters. Leave `self` and `cls` unannotated.
+- Classes currently support one fixed set of scalar fields. Inheritance, properties, dataclasses, class attributes, arbitrary object-valued parameters and multi-file packages are outside this Python subset.
+
 ## Statements and scope
 
-Plain or annotated single-name assignment needs an initializer. A local keeps its inferred or annotated type for the whole function. Augmented assignment accepts the same arithmetic as binary expressions and must preserve that type. Conditions require bool. Supported control flow includes return, if/elif/else, while, for with a list or range, break and continue. Loop else clauses, expression statements and unreachable statements are rejected. Use a bare return or return None for an empty action.
+Plain or annotated single-name assignment needs an initializer. A local keeps its inferred or annotated type for the whole function. Augmented assignment accepts the same arithmetic as binary expressions and must preserve that type. Conditions require bool. Supported control flow includes return, if/elif/else, while, for with a list or range, break and continue. Methods can use `pass` and call an instance method as a standalone statement. Other expression statements, loop else clauses and unreachable statements are rejected. Use a bare return or return None for an empty action.
 
 A branch-local name can be used after a branch when every continuing path initializes it. A loop may run zero times, so a new loop variable cannot be read after the loop until assigned on every path. An existing variable retains its last assigned value. Analysis is conservative even for constant conditions. Only functions returning None may fall through. Lists can be rebound inside a loop while iteration continues over the original list.
 

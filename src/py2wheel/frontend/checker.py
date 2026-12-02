@@ -5,7 +5,7 @@ import ast
 from graphlib import CycleError, TopologicalSorter
 
 from .parser import Parser, body_without_docstring
-from ..ir.nodes import Assign, Expr, Function, If, Jump, Loop, Module, Return, Signature, Statement
+from ..ir.nodes import Assign, Expr, Function, If, Jump, Loop, Method, Module, NativeClass, Pass, Return, SetField, Signature, Statement
 from ..ir.types import ELEMENT, LIST_OF, Type
 
 BINARY = {ast.Add: "+", ast.Sub: "-", ast.Mult: "*", ast.Div: "/", ast.FloorDiv: "//", ast.Mod: "%"}
@@ -21,6 +21,14 @@ class Checker:
         self.signature = signature
         self.locals: dict[str, Type] = {}
         self.calls: set[str] = set()
+
+    def function(self, node: ast.FunctionDef) -> Function:
+        for param, typ in self.signature.params:
+            self.bind(node, param, typ)
+        body, flow = self.block(body_without_docstring(node.body), set(self.locals), 0)
+        if flow is not None and self.signature.result != Type.NONE:
+            self.error(node, "function can finish without returning a value")
+        return Function(self.signature, tuple(self.locals.items()), body, flow is not None)
 
     def bind(self, node: ast.AST, name: str, typ: Type) -> None:
         self.parser.identifier(name, node)
@@ -196,6 +204,144 @@ class Checker:
         self.error(node, f"unsupported statement {type(node).__name__} in this context")
 
 
+class MethodChecker(Checker):
+    def __init__(self, parser, signatures, signature, kind, fields, methods, constructor):
+        super().__init__(parser, signatures, signature)
+        self.kind = kind
+        self.fields = fields
+        self.methods = methods
+        self.constructor = constructor
+        self.exits = []
+
+    def bind(self, node, name, typ):
+        if (name == "self" and self.kind in ("instance", "constructor")) or (name == "cls" and self.kind == "class"):
+            self.error(node, f"cannot rebind receiver '{name}'")
+        super().bind(node, name, typ)
+
+    def is_field(self, node):
+        return (self.kind in ("instance", "constructor") and isinstance(node, ast.Attribute)
+                and isinstance(node.value, ast.Name) and node.value.id == "self")
+
+    def expression(self, node, assigned, hint):
+        if self.is_field(node):
+            if node.attr not in self.fields or (self.kind == "constructor" and "." + node.attr not in assigned):
+                self.error(node, f"field '{node.attr}' is undefined or may be uninitialized")
+            return Expr("field", self.fields[node.attr], node.attr)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and (
+            (self.kind == "class" and node.func.id == "cls") or
+            (self.kind in ("instance", "constructor") and node.func.id == "self")
+        ):
+            self.error(node, "use return cls(...) in a class factory")
+        if isinstance(node, ast.Call) and self.is_field(node.func):
+            method = self.methods.get(node.func.attr)
+            if self.kind == "constructor" or not method or method[0] != "instance":
+                self.error(node, "expected an instance method called from an initialized instance")
+            sig = method[1]
+            self.calls.add("." + sig.name)
+            return Expr("method_call", sig.result, sig.name, self.arguments(node, assigned, sig))
+        return super().expression(node, assigned, hint)
+
+    def arguments(self, node, assigned, signature):
+        if node.keywords or len(node.args) != len(signature.params):
+            self.error(node, f"expected {len(signature.params)} positional arguments for '{signature.name}'")
+        return tuple(self.expr(arg, assigned, typ) for arg, (_, typ) in zip(node.args, signature.params))
+
+    def statement(self, node, assigned, depth):
+        if isinstance(node, ast.Pass):
+            return Pass(), assigned
+        if isinstance(node, ast.Return) and self.signature.result == Type.SELF:
+            call = node.value
+            if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Name) or call.func.id != "cls":
+                self.error(node, "class factory must return cls(...)")
+            return Return(Expr("construct", Type.SELF, args=self.arguments(call, assigned, self.constructor))), None
+        if isinstance(node, ast.Return) and self.kind == "constructor":
+            self.exits.append((node, assigned))
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call) and self.is_field(node.value.func):
+            return self.expr(node.value, assigned), assigned
+        target = None
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and not node.type_comment:
+            target = node.targets[0]
+        elif isinstance(node, (ast.AugAssign, ast.AnnAssign)):
+            target = node.target
+        if not self.is_field(target):
+            return super().statement(node, assigned, depth)
+        name = target.attr
+        self.parser.identifier(name, target)
+        if name in self.methods:
+            self.error(target, f"field '{name}' conflicts with a method")
+        expected = self.fields.get(name)
+        if expected is None and self.kind != "constructor":
+            self.error(target, f"field '{name}' must be initialized in __init__")
+        if isinstance(node, ast.AnnAssign):
+            annotation = self.parser.annotation(node.annotation, target)
+            if expected is not None:
+                self.expect(target, annotation, expected)
+            expected = annotation
+        if node.value is None:
+            self.error(target, "expected a field initializer")
+        if isinstance(node, ast.AugAssign):
+            value = self.binary(node, node.op, self.expr(target, assigned), self.expr(node.value, assigned))
+        else:
+            value = self.expr(node.value, assigned, expected)
+        if expected is not None:
+            self.expect(node.value, value.type, expected)
+        if value.type not in (Type.INT, Type.FLOAT, Type.STR, Type.BOOL, Type.NONE):
+            self.error(target, "instance fields require int, float, bool, str or None")
+        self.fields[name] = value.type
+        return SetField(name, value), assigned | {"." + name}
+
+
+def check_class(parser, signatures, node):
+    methods = {}
+    for item in body_without_docstring(node.body):
+        if isinstance(item, ast.Pass):
+            continue
+        if not isinstance(item, ast.FunctionDef):
+            parser.error(item, "expected a method definition in the class body")
+        kind = "constructor" if item.name == "__init__" else "instance"
+        if kind != "constructor":
+            parser.identifier(item.name, item)
+        if item.decorator_list:
+            decorators = item.decorator_list
+            if (kind == "constructor" or len(decorators) != 1 or not isinstance(decorators[0], ast.Name)
+                    or decorators[0].id not in ("classmethod", "staticmethod")):
+                parser.error(decorators[0], "supported method decorators are @classmethod and @staticmethod")
+            if decorators[0].id in methods or decorators[0].id in signatures or decorators[0].id in parser.classes:
+                parser.error(decorators[0], "method decorators must refer to the built-in decorator")
+            kind = "class" if decorators[0].id == "classmethod" else "static"
+        if item.name in methods:
+            parser.error(item, f"duplicate method '{item.name}'")
+        methods[item.name] = kind, parser.signature(item, kind, node.name), item
+
+    fields = {}
+    init = methods.pop("__init__", None)
+    init_sig = init[1] if init else Signature("__init__", (), Type.NONE)
+    constructor = Function(init_sig, (), (), True)
+    if init:
+        checker = MethodChecker(parser, signatures, init_sig, "constructor", fields, methods, init_sig)
+        for param, typ in init_sig.params:
+            checker.bind(init[2], param, typ)
+        body, flow = checker.block(body_without_docstring(init[2].body), set(checker.locals), 0)
+        if flow is not None:
+            checker.exits.append((init[2], flow))
+        for exit_node, assigned in checker.exits:
+            for field in fields:
+                if "." + field not in assigned:
+                    parser.error(exit_node, f"field '{field}' may be uninitialized when __init__ returns")
+        constructor = Function(init_sig, tuple(checker.locals.items()), body, flow is not None)
+    checked = []
+    graph = TopologicalSorter()
+    for name, (kind, sig, item) in methods.items():
+        checker = MethodChecker(parser, signatures, sig, kind, fields, methods, init_sig)
+        checked.append(Method(kind, checker.function(item)))
+        graph.add(name, *(callee[1:] for callee in checker.calls if callee.startswith(".")))
+    try:
+        graph.prepare()
+    except CycleError as exc:
+        parser.error(methods[exc.args[1][0]][2], "recursive method calls are unsupported")
+    return NativeClass(node.name, tuple(fields.items()), constructor, tuple(checked))
+
+
 def analyze(source: str, path: str = "<input>") -> Module:
     parser = Parser(path)
     table = parser.parse(source)
@@ -204,15 +350,10 @@ def analyze(source: str, path: str = "<input>") -> Module:
     graph = TopologicalSorter()
     for name, (sig, node) in table.items():
         checker = Checker(parser, signatures, sig)
-        for param, typ in sig.params:
-            checker.bind(node, param, typ)
-        body, flow = checker.block(body_without_docstring(node.body), set(checker.locals), 0)
-        if flow is not None and sig.result != Type.NONE:
-            parser.error(node, "function can finish without returning a value")
-        functions.append(Function(sig, tuple(checker.locals.items()), body, flow is not None))
+        functions.append(checker.function(node))
         graph.add(name, *checker.calls)
     try:
         graph.prepare()
     except CycleError as exc:
         parser.error(table[exc.args[1][0]][1], "recursive calls are unsupported")
-    return Module(tuple(functions))
+    return Module(tuple(functions), tuple(check_class(parser, signatures, node) for node in parser.classes.values()))

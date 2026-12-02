@@ -1,18 +1,19 @@
 """Deterministic Rust emitter. Only validated IR reaches this module."""
 from pathlib import Path
 
-from ..ir.nodes import Assign, Expr, Function, If, Jump, Loop, Module, Return, Statement
+from ..ir.nodes import Assign, Expr, Function, If, Jump, Loop, Module, NativeClass, Pass, Return, SetField, Statement
 from ..ir.types import ELEMENT, Type
 
 RUST = {Type.INT: "i64", Type.FLOAT: "f64", Type.BOOL: "bool", Type.STR: "String", Type.NONE: "()"}
 RUST.update({seq: f"rt::List<{RUST[item]}>" for seq, item in ELEMENT.items()})
+RUST[Type.SELF] = "Self"
 
 
 def expression(expr: Expr) -> str:
     kind, typ, value = expr.kind, expr.type, expr.value
     args = [expression(child) for child in expr.args]
-    if kind == "variable":
-        name = f"v_{value}"
+    if kind in ("variable", "field"):
+        name = f"v_{value}" if kind == "variable" else f"self.field_{value}"
         return f"{name}.clone()" if typ in ELEMENT or typ == Type.STR else name
     if kind == "literal":
         if typ == Type.STR:
@@ -53,6 +54,13 @@ def expression(expr: Expr) -> str:
         return f"({args[0]} {value} {args[1]})"
     if kind == "call":
         return f"f_{value}({', '.join(args)})?"
+    if kind == "construct":
+        return f"Self::create({', '.join(args)})?"
+    if kind == "method_call":
+        # Evaluate nested calls before borrowing the receiver for the outer call.
+        temps = [f"a{i}" for i in range(len(args))]
+        bindings = " ".join(f"let {v} = {arg};" for v, arg in zip(temps, args))
+        return f"{{ {bindings} self.method_{value}({', '.join(temps)})? }}"
     if kind == "range":
         params = (["0_i64"] + args if len(args) == 1 else args).copy()
         if len(params) == 2:
@@ -78,8 +86,14 @@ def statements(body: tuple[Statement, ...], level: int = 1) -> list[str]:
     lines = []
     pad = "    " * level
     for stmt in body:
+        if isinstance(stmt, Pass):
+            continue
         if isinstance(stmt, Assign):
             lines.append(f"{pad}v_{stmt.name} = {expression(stmt.value)};")
+        elif isinstance(stmt, SetField):
+            lines.append(f"{pad}self.field_{stmt.name} = {expression(stmt.value)};")
+        elif isinstance(stmt, Expr):
+            lines.append(f"{pad}{expression(stmt)};")
         elif isinstance(stmt, Return):
             lines.append(f"{pad}return Ok({expression(stmt.value)});")
         elif isinstance(stmt, Jump):
@@ -105,10 +119,13 @@ def statements(body: tuple[Statement, ...], level: int = 1) -> list[str]:
     return lines
 
 
-def core_function(fn: Function) -> str:
+def core_function(fn: Function, kind: str = "function") -> str:
     sig = fn.signature
-    params = ", ".join(f"mut v_{name}: {RUST[typ]}" for name, typ in sig.params)
-    lines = [f"fn f_{sig.name}({params}) -> PyResult<{RUST[sig.result]}> {{"]
+    params = [f"mut v_{name}: {RUST[typ]}" for name, typ in sig.params]
+    if kind in ("instance", "constructor"):
+        params.insert(0, "&mut self")
+    prefix = "f_" if kind == "function" else "method_"
+    lines = [f"fn {prefix}{sig.name}({', '.join(params)}) -> PyResult<{RUST[sig.result]}> {{"]
     for name, typ in fn.locals:
         if name not in dict(sig.params):
             lines.append(f"    let mut v_{name}: {RUST[typ]};")
@@ -118,15 +135,29 @@ def core_function(fn: Function) -> str:
     return "\n".join([*lines, "}"])
 
 
-def binding(fn: Function) -> str:
+def binding(fn: Function, kind: str = "function") -> str:
     sig = fn.signature
     params = [f"r#{name}: &Bound<'_, PyAny>" for name, _ in sig.params]
     result = RUST[sig.result]
     if sig.result in ELEMENT:
         params.insert(0, "__p2w_py: Python<'_>")
         result = "Py<PyAny>"
-    lines = [f'#[pyfunction(name = "{sig.name}")]',
-             f"fn wrap_{sig.name}({', '.join(params)}) -> PyResult<{result}> {{"]
+    if kind == "instance":
+        params.insert(0, "&mut self")
+    elif kind == "class":
+        params.insert(0, "__p2w_cls: &Bound<'_, pyo3::types::PyType>")
+    attrs = {
+        "function": [f'#[pyfunction(name = "{sig.name}")]'],
+        "constructor": ["#[new]"],
+        "class": ["#[classmethod]"],
+        "static": ["#[staticmethod]"],
+        "instance": [],
+    }[kind]
+    if kind in ("instance", "static", "class"):
+        attrs.append(f'#[pyo3(name = "{sig.name}")]')
+    if kind == "constructor":
+        result = "Self"
+    lines = [*attrs, f"fn wrap_{sig.name}({', '.join(params)}) -> PyResult<{result}> {{"]
     args = []
     for name, typ in sig.params:
         local = f"__p2w_arg_{name}"
@@ -136,7 +167,10 @@ def binding(fn: Function) -> str:
             read = f"rt::input_{typ.value.lower()}(r#{name})?"
         lines.append(f"    let {local} = {read};")
         args.append(local + ".clone()" if typ == sig.result and typ in ELEMENT else local)
-    call = f"crate::f_{sig.name}({', '.join(args)})"
+    target = {"function": f"crate::f_{sig.name}", "constructor": "Self::create",
+              "instance": f"self.method_{sig.name}", "class": f"Self::method_{sig.name}",
+              "static": f"Self::method_{sig.name}"}[kind]
+    call = f"{target}({', '.join(args)})"
     if sig.result in ELEMENT:
         lines.append(f"    let __p2w_result_value = {call}?;")
         for name, typ in sig.params:
@@ -149,6 +183,28 @@ def binding(fn: Function) -> str:
     return "\n".join([*lines, "}"])
 
 
+def class_code(cls: NativeClass, module_name: str) -> str:
+    native = "Class_" + cls.name
+    init = cls.constructor
+    params = ", ".join(f"v_{n}: {RUST[t]}" for n, t in init.signature.params)
+    arguments = ", ".join("v_" + n for n, _ in init.signature.params)
+    lines = [f'#[pyclass(name = "{cls.name}", module = "{module_name}")]', "#[derive(Default)]",
+             f"struct {native} {{"]
+    lines.extend(f"    field_{n}: {RUST[t]}," for n, t in cls.fields)
+    lines.extend(["}", f"impl {native} {{", core_function(init, "constructor"),
+                  f"fn create({params}) -> PyResult<Self> {{", "    let mut instance = Self::default();",
+                  f"    instance.method___init__({arguments})?;", "    Ok(instance)", "}"])
+    lines.extend(core_function(m.function, m.kind) for m in cls.methods)
+    lines.extend(["}", "#[pymethods]", f"impl {native} {{", binding(init, "constructor")])
+    for n, typ in cls.fields:
+        value = f"self.field_{n}" + (".clone()" if typ == Type.STR else "")
+        lines.extend([f'#[getter("{n}")]', f"fn read_{n}(&self) -> {RUST[typ]} {{ {value} }}",
+                      f'#[setter("{n}")]', f"fn write_{n}(&mut self, value: &Bound<'_, PyAny>) -> PyResult<()> {{",
+                      f"    self.field_{n} = rt::input_{typ.value.lower()}(value)?;", "    Ok(())", "}"])
+    lines.extend(binding(m.function, m.kind) for m in cls.methods)
+    return "\n".join([*lines, "}"])
+
+
 def generate(module: Module, name: str) -> str:
     from ..config import module_name
 
@@ -157,9 +213,11 @@ def generate(module: Module, name: str) -> str:
              "use pyo3::prelude::*;", "#[allow(dead_code)]\nmod rt {\n" + Path(__file__).with_name("runtime.rs").read_text(encoding="utf8") + "}"]
     for fn in module.functions:
         parts.extend([core_function(fn), binding(fn)])
+    parts.extend(class_code(cls, name) for cls in module.classes)
     registration = [f'#[pymodule(name = "{name}")]',
                     "fn extension(m: &Bound<'_, PyModule>) -> PyResult<()> {"]
     for fn in module.functions:
         registration.append(f"    m.add_function(wrap_pyfunction!(wrap_{fn.signature.name}, m)?)?;")
+    registration.extend(f"    m.add_class::<Class_{cls.name}>()?;" for cls in module.classes)
     parts.append("\n".join([*registration, "    Ok(())", "}"]))
     return "\n\n".join(parts) + "\n"

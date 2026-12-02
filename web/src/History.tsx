@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import type { Language } from "./copy";
+import type { Language, SourceLanguage } from "./copy";
 
 type Draft = { source: string; name: string; file: string; jobId: string };
-type Entry = { id: string; created: number; name: string; file: string };
+type Entry = { id: string; created: number; name: string; file: string; language?: SourceLanguage };
 type Account = { user: string | null; providers: string[] };
 const labels = {
   th: {
@@ -43,11 +43,15 @@ async function api(path: string, method = "GET", body?: unknown) {
 }
 export function History({
   language,
+  mode,
+  supported,
   draft,
   busy,
   open,
 }: {
   language: Language;
+  mode: SourceLanguage;
+  supported: boolean;
   draft: Draft;
   busy: boolean;
   open: (d: Draft) => void;
@@ -55,6 +59,8 @@ export function History({
   const t = labels[language];
   const [account, setAccount] = useState<Account | null>(null);
   const [entries, setEntries] = useState<Entry[]>([]);
+  const visibleEntries = entries.filter(entry => (entry.language ?? "python") === mode);
+  const sourceLabel = mode === "rust" ? "Rust" : "Python";
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   const loginFailed =
@@ -80,7 +86,7 @@ export function History({
   }
   return (
     <section className="history" aria-label={t.title}>
-      <h2>{t.title}</h2>
+      <h2>{t.title} · {sourceLabel}</h2>
       {loginFailed && <p role="alert">{t.loginFailed}</p>}
       {failed && <p role="alert">{t.failed}</p>}
       {account &&
@@ -94,6 +100,8 @@ export function History({
                   run(async () => {
                     await api("/api/logout", "POST", {});
                     sessionStorage.removeItem("workspace");
+                    sessionStorage.removeItem("rustpy2wheel-rust-draft");
+                    sessionStorage.removeItem("rustpy2wheel-mode");
                     location.replace("/");
                   })
                 }
@@ -102,11 +110,12 @@ export function History({
               </button>
             </p>
             <button
-              disabled={pending || busy || !draft.source.trim()}
+              disabled={pending || busy || !supported || !draft.source.trim()}
               onClick={() =>
                 run(async () => {
                   await api("/api/history", "POST", {
                     ...draft,
+                    language: mode,
                     module: draft.name,
                     id: crypto.randomUUID().replaceAll("-", ""),
                   });
@@ -116,9 +125,9 @@ export function History({
             >
               {t.save}
             </button>
-            {entries.length === 0 && <p>{t.empty}</p>}
+            {visibleEntries.length === 0 && <p>{t.empty}</p>}
             <ul>
-              {entries.map((entry) => (
+              {visibleEntries.map((entry) => (
                 <li key={entry.id}>
                   <strong>{entry.file}</strong> · {entry.name} ·{" "}
                   {new Date(entry.created * 1000).toLocaleString(language)}

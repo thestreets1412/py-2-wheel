@@ -16,7 +16,11 @@ def test_offline_native_wheel(tmp_path, monkeypatch):
     reference = ROOT / "tests/fixtures/kernels.py"
     source = tmp_path / "trusted.py"
     # The module docstring of the second source is omitted when joining modules.
-    source.write_text(reference.read_text() + "\n" + (ROOT / "examples/inspection.py").read_text().split("\n", 1)[1])
+    source.write_text("\n".join([
+        reference.read_text(),
+        (ROOT / "examples/inspection.py").read_text().split("\n", 1)[1],
+        (ROOT / "examples/inspector.py").read_text(),
+    ]))
     logs = []
     wheel = build_wheel(source, "native_test", tmp_path / "dist", report=logs.append)
     assert not shared_target.exists()
@@ -25,7 +29,10 @@ def test_offline_native_wheel(tmp_path, monkeypatch):
         assert wheel.name.split("-")[-3:-1] == ["cp310", "abi3"]
         metadata = next(path for path in archive.namelist() if path.endswith(".dist-info/WHEEL"))
         assert b"Tag: cp310-abi3-" in archive.read(metadata)
-        assert "native_test/__init__.pyi" in archive.namelist()
+        stub = archive.read("native_test/__init__.pyi").decode().replace("\r\n", "\n")
+        assert "class Inspector:" in stub and "threshold: float" in stub
+        assert '@classmethod\n    def from_percent(cls, percent: float) -> "Inspector"' in stub
+        assert "@staticmethod\n    def valid_score(score: float) -> bool" in stub
         assert any(path.endswith((".pyd", ".so")) for path in archive.namelist())
 
     # Reuse the identical artifact across all requested target interpreters.

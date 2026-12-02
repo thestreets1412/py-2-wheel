@@ -1,13 +1,20 @@
 <!doctype html>
-<html lang="th">
+<html lang="th" data-theme="dark">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#101115" />
+    <meta name="theme-color" content="#101216" />
+    <script>
+      try {
+        if (localStorage.getItem("rustpy2wheel-theme") === "light") {
+          document.documentElement.dataset.theme = "light";
+        }
+      } catch { /* Use dark when browser storage is unavailable. */ }
+    </script>
     <link rel="icon" type="image/png" sizes="16x16" href="/assets/minidisc-16.png" />
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/minidisc-32.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/assets/minidisc-180.png" />
-    <title>Py2Wheel · Wheel builder</title>
+    <title>rustpy2wheel · Wheel builder</title>
   </head>
   <body>
     <div id="root"></div>

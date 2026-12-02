@@ -28,6 +28,12 @@ class Assign:
 
 
 @dataclass(frozen=True)
+class SetField:
+    name: str
+    value: Expr
+
+
+@dataclass(frozen=True)
 class Return:
     value: Expr
 
@@ -51,7 +57,12 @@ class Jump:
     kind: str
 
 
-Statement = Assign | Return | If | Loop | Jump
+@dataclass(frozen=True)
+class Pass:
+    pass
+
+
+Statement = Assign | SetField | Return | If | Loop | Jump | Expr | Pass
 
 
 @dataclass(frozen=True)
@@ -63,5 +74,20 @@ class Function:
 
 
 @dataclass(frozen=True)
+class Method:
+    kind: str
+    function: Function
+
+
+@dataclass(frozen=True)
+class NativeClass:
+    name: str
+    fields: tuple[tuple[str, Type], ...]
+    constructor: Function
+    methods: tuple[Method, ...]
+
+
+@dataclass(frozen=True)
 class Module:
     functions: tuple[Function, ...]
+    classes: tuple[NativeClass, ...] = ()

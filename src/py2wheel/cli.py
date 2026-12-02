@@ -11,6 +11,7 @@ from .build.wheel import BuildLog
 from .compiler import build_wheel, check, transpile
 
 FEATURES = """Types: int (checked i64), float (f64), bool, str (UTF-8), None, list[int|float|bool].
+Classes: scalar instance fields, typed constructors, instance, class and static methods.
 Statements: assignment, initialized annotations, augmented assignment, return,
 if/elif/else, for (range or list), while, break, continue.
 Expressions: same-type numeric + - * /, integer // %, string concatenation, unary +/-,
@@ -72,7 +73,7 @@ def main(argv: list[str] | None = None) -> int:
             print(path.resolve())
         elif args.command == "check":
             module = check(args.source)
-            print(f"{len(module.functions)} function(s) checked")
+            print(f"{len(module.functions)} function(s), {len(module.classes)} class(es) checked")
         elif args.command == "benchmark":
             rows = benchmark(args.source, args.native, trust_source=args.trust_source, function=args.function,
                              arguments=args.args, probe=args.probe, number=args.number, repeats=args.repeats)

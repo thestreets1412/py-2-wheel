@@ -20,10 +20,12 @@ from werkzeug.exceptions import HTTPException
 from werkzeug.serving import WSGIRequestHandler, make_server
 
 from py2wheel.config import WHEEL_PYTHON_MIN, module_name
+from py2wheel.build.wheel import WINDOWS_PLATFORM, cross_python_library
 from workspace import DAY, Workspace
 
 ASSETS = Path(__file__).resolve().parent / "dist"
 TARGET = f"CPython {WHEEL_PYTHON_MIN}+ (GIL) · {sysconfig.get_platform()} · abi3"
+SOURCE_LANGUAGES = ("python", "rust")
 PROVIDERS = {
     "google": dict(server_metadata_url="https://accounts.google.com/.well-known/openid-configuration",
                    client_kwargs={"scope": "openid profile", "code_challenge_method": "S256", "default_timeout": 15}),
@@ -94,7 +96,8 @@ def create_app(store, port):
 
     @app.get("/api/target")
     def target():
-        return jsonify(target=TARGET)
+        return jsonify(target=store.target, languages=SOURCE_LANGUAGES,
+                       runner="Linux / Docker" if cross_python_library() else None)
 
     @app.get("/api/account")
     def account():
@@ -157,6 +160,8 @@ def create_app(store, port):
             abort(400)
         if not re.fullmatch("[a-f0-9]{32}", data["id"]) or not data["source"].strip():
             abort(400)
+        if data.setdefault("language", "python") not in SOURCE_LANGUAGES:
+            abort(400)
         try:
             module_name(data["module"])
         except ValueError:
@@ -167,7 +172,7 @@ def create_app(store, port):
     def submit():
         data = draft()
         try:
-            return jsonify(store.submit(data["id"], g.owner, data["module"], data["source"])), 202
+            return jsonify(store.submit(data["id"], g.owner, data["module"], data["source"], data["language"])), 202
         except RuntimeError:
             abort(409)
 
@@ -182,6 +187,7 @@ def create_app(store, port):
         if not row:
             abort(404)
         meta = json.loads(row["data"])
+        meta.setdefault("language", "python")
         if not download:
             return jsonify(meta)
         if row["artifact"] is None:
@@ -194,7 +200,9 @@ def create_app(store, port):
             abort(401)
         with store.db() as db:
             if request.method == "GET":
-                rows = db.execute("SELECT id,created,name,file FROM revisions WHERE owner=? ORDER BY created DESC",
+                rows = db.execute("""SELECT id,created,name,file,
+                                      COALESCE(json_extract(metadata,'$.language'),'python') AS language
+                                    FROM revisions WHERE owner=? ORDER BY created DESC""",
                                   (g.account,)).fetchall()
                 return jsonify([dict(r) for r in rows])
             data = draft()
@@ -204,16 +212,19 @@ def create_app(store, port):
             job_id = data.get("jobId", "")
             if not isinstance(job_id, str):
                 abort(400)
-            metadata = {"target": TARGET, "versions": store.versions}
+            metadata = {"target": store.target, "versions": store.versions, "language": data["language"]}
             built = db.execute("SELECT data FROM jobs WHERE id=? AND owner=? AND source=? AND expires>?",
                                (job_id, g.owner, data["source"], time.time())).fetchone()
-            if built and (job_data := json.loads(built["data"]))["module"] == data["module"]:
-                metadata.update(job_data)
+            if built:
+                job_data = json.loads(built["data"])
+                if job_data["module"] == data["module"] and job_data.get("language", "python") == data["language"]:
+                    metadata.update(job_data)
             db.execute("INSERT OR IGNORE INTO revisions VALUES (?,?,?,?,?,?,?)",
                        (data["id"], g.account, time.time(), data["module"], filename, data["source"], json.dumps(metadata)))
-            existing = db.execute("SELECT source,name,file FROM revisions WHERE id=? AND owner=?",
+            existing = db.execute("""SELECT source,name,file,COALESCE(json_extract(metadata,'$.language'),'python')
+                                     FROM revisions WHERE id=? AND owner=?""",
                                   (data["id"], g.account)).fetchone()
-            if not existing or tuple(existing) != (data["source"], data["module"], filename):
+            if not existing or tuple(existing) != (data["source"], data["module"], filename, data["language"]):
                 abort(409)
         return jsonify(id=data["id"]), 201
 
@@ -228,7 +239,9 @@ def create_app(store, port):
             if request.method == "DELETE":
                 db.execute("DELETE FROM revisions WHERE id=? AND owner=?", (key, g.account))
                 return jsonify(ok=True)
-            return jsonify(source=row["source"], name=row["name"], file=row["file"], metadata=json.loads(row["metadata"]))
+            metadata = json.loads(row["metadata"])
+            language = metadata.setdefault("language", "python")
+            return jsonify(source=row["source"], name=row["name"], file=row["file"], language=language, metadata=metadata)
     return app
 
 
@@ -245,7 +258,8 @@ def main():
     root.mkdir(parents=True, exist_ok=True)
     port = int(os.getenv("PY2WHEEL_PORT", "8766"))
     with FileLock(root / "runner.lock", timeout=0), ThreadPoolExecutor(max_workers=1) as pool:
-        store = Workspace(root, pool, TARGET)
+        target = f"CPython {WHEEL_PYTHON_MIN}+ (GIL) · {WINDOWS_PLATFORM} · abi3" if cross_python_library() else TARGET
+        store = Workspace(root, pool, target)
         stop = Event()
 
         def housekeeping():

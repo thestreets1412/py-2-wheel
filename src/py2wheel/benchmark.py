@@ -42,6 +42,8 @@ def benchmark(path: Path, native: str, *, trust_source: bool = False, function: 
         raise ValueError("number and repeats must be positive")
     source, text = read_source(path)
     functions = {fn.signature.name: fn for fn in analyze(text, str(source)).functions}
+    if not functions:
+        raise ValueError("benchmark requires a module-level function")
     name = function or next(iter(functions))
     if name not in functions:
         raise ValueError(f"unknown function {name!r}")

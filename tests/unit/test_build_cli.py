@@ -2,6 +2,7 @@ import sys
 
 import pytest
 
+from py2wheel.build import wheel
 from py2wheel.build.wheel import BuildError, run
 from py2wheel.cli import main
 
@@ -44,3 +45,29 @@ def test_tool_failure_preserves_streams(tmp_path):
     assert logs[0].exit_code == 1
     assert logs[0].stdout.strip() == "out"
     assert logs[0].stderr.strip() == "err"
+
+
+@pytest.mark.parametrize("platform", ["win_amd64", "manylinux_2_17_x86_64"])
+def test_docker_build_requires_windows_wheel(tmp_path, monkeypatch, platform):
+    libraries = tmp_path / "libs"
+    libraries.mkdir()
+    (libraries / "python3.lib").touch()
+    monkeypatch.setenv("PY2WHEEL_DOCKER_PYTHON_LIBS", str(libraries))
+    filename = f"sample-0.1.0-cp310-abi3-{platform}.whl"
+
+    def fake_run(stage, command, cwd, report):
+        assert stage == "maturin build"
+        assert command[:2] == ["docker", "run"]
+        assert command[command.index("--target") + 1] == "x86_64-pc-windows-msvc"
+        assert "--interpreter" not in command
+        (cwd / "wheels").mkdir()
+        (cwd / "wheels" / filename).touch()
+
+    monkeypatch.setattr(wheel, "run", fake_run)
+    out = tmp_path / "out"
+    if platform == "win_amd64":
+        assert wheel.package_wheel(tmp_path, "sample", out, None).name == filename
+    else:
+        with pytest.raises(RuntimeError, match="expected a win_amd64 wheel"):
+            wheel.package_wheel(tmp_path, "sample", out, None)
+        assert not (out / filename).exists()

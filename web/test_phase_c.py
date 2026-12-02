@@ -155,3 +155,40 @@ def test_invalid_draft_fields_are_reported_to_client(site, monkeypatch):
     for fields in ({"file": "\ud800"}, {"jobId": []}):
         assert client.post("/api/history", json=dict(body(), **fields)).status_code == 400
     assert client.get("/api/history").json == []
+
+
+def test_source_language_and_legacy_rows(site, monkeypatch):
+    store, app, pool = site
+    client = app.test_client()
+    same = body()
+    assert client.get("/api/target").json["languages"] == ["python", "rust"]
+    for invalid in (None, [], "Ruby"):
+        assert client.post("/api/jobs", json=dict(same, language=invalid)).status_code == 400
+    assert not pool.submit.called
+    job = client.post("/api/jobs", json=same).json
+    assert job["language"] == "python"
+    job_url = "/api/jobs/" + job["id"]
+    with store.db() as db:
+        db.execute("UPDATE jobs SET data=json_remove(data,'$.language') WHERE id=?", (job["id"],))
+    assert client.get(job_url).json["language"] == "python"
+    assert client.post("/api/jobs", json=dict(same, language="python")).json["id"] == job["id"]
+    assert client.post("/api/jobs", json=dict(same, language="rust")).status_code == 409
+    assert pool.submit.call_count == 1
+    store.update(job, status="ready")
+    rust = dict(body(), language="rust", file="source.rs")
+    submitted = client.post("/api/jobs", json=rust)
+    assert submitted.status_code == 202 and submitted.json["language"] == "rust"
+
+    sign_in(client, "github", monkeypatch, "123")
+    revision = dict(body(), jobId=rust["id"])
+    assert client.post("/api/history", json=revision).status_code == 201
+    url = "/api/history/" + revision["id"]
+    assert "status" not in client.get(url).json["metadata"]
+    assert client.post("/api/history", json=dict(revision, language="rust")).status_code == 409
+    with store.db() as db:
+        db.execute("UPDATE revisions SET metadata=json_remove(metadata,'$.language')")
+    assert client.get(url).json["language"] == "python"
+    assert client.get("/api/history").json[0]["language"] == "python"
+    revision = dict(rust, id=uuid4().hex, jobId=rust["id"])
+    assert client.post("/api/history", json=revision).status_code == 201
+    assert client.get("/api/history/" + revision["id"]).json["metadata"]["language"] == "rust"
