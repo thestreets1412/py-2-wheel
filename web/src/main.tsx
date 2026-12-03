@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { copy, type Copy, type Language, type Notice, type SourceLanguage as Mode } from "./copy";
+import { copy, type Language, type Notice, type SourceLanguage as Mode } from "./copy";
 import "./style.css";
 import { indent } from "./indent";
 import { History } from "./History";
 import { ThemeSwitch } from "./ThemeSwitch";
 import { SourceInk, CodeSample } from "./SourceInk";
+import { GuideReference } from "./GuideReference";
 import { GuideLessons } from "./GuideLessons";
 
 import rustSource from "../../examples/rust2wheel/add.rs?raw";
@@ -84,23 +85,25 @@ function classExample(mode: Mode) {
   };
 }
 
-function Guide({ text, mode, language }: { text: Copy; mode: Mode; language: Language }) {
+function Guide({ mode, language }: { mode: Mode; language: Language }) {
   const th = language === "th";
   const referenceLabel = th ? "ข้อกำหนดของโค้ด" : "Code reference";
   const topics = [
+    ["workspace-tools", th ? "เตรียมซอร์สและเก็บร่าง" : "Prepare and save source"],
     ["functions", th ? "ฟังก์ชัน" : "Functions"], ["classes", th ? "คลาสและไฟล์ OOP" : "Classes and OOP files"],
     ["count-rows", th ? "นับข้อความที่ซ้ำกัน" : "Count repeated rows"],
+    ["reading", th ? "อ่านค่าที่อาจผิดรูป" : "Parse a reading"],
     ["guide-install", th ? "สร้างและติดตั้ง" : "Build and install"], ["errors", th ? "แก้ปัญหา" : "Troubleshooting"],
     ["reference", referenceLabel],
   ];
-  const [currentTopic, setCurrentTopic] = useState("functions");
+  const [currentTopic, setCurrentTopic] = useState("workspace-tools");
   useEffect(() => {
     const chapters = document.querySelectorAll<HTMLElement>(".guide-article .lesson, #reference");
     function trackReading() {
       const anchorTop = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop)
         + parseFloat(getComputedStyle(chapters[0]).scrollMarginTop);
       const readingLine = Math.max(window.innerHeight * 0.25, anchorTop + 1);
-      let current = "functions";
+      let current = "workspace-tools";
       for (const chapter of chapters) {
         if (chapter.getBoundingClientRect().top > readingLine) break;
         current = chapter.id;
@@ -124,27 +127,7 @@ function Guide({ text, mode, language }: { text: Copy; mode: Mode; language: Lan
       </aside>
       <article className="guide-article">
       <GuideLessons language={language} mode={mode} fn={mode === "rust" ? rustInitial : initial} cls={classExample(mode)} />
-      <h2 id="reference">{referenceLabel}</h2>
-      {(mode === "rust" ? text.rust.guide : text.guide).map(([title, description], index) => (
-        <div key={index}>
-          <h3 id={index === 2 ? "loops" : undefined}>{title}</h3>
-          <p>
-            {description
-              .split("`")
-              .map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part))}
-          </p>
-          {mode === "python" && index === 2 && (
-            <CodeSample className="loop-example">{`# Python
-sum(x for x in xs if x > 0)
-
-# Py2Wheel
-total: int = 0
-for x in xs:
-    if x > 0:
-        total += x`}</CodeSample>
-          )}
-        </div>
-      ))}
+      <GuideReference language={language} mode={mode} />
       </article>
     </div>
   );
@@ -247,7 +230,7 @@ function App() {
             </button>
           ))}
         </div>
-        {guidePage ? <Guide text={text} mode={mode} language={language} /> :
+        {guidePage ? <Guide mode={mode} language={language} /> :
           <Workspace key={mode} mode={mode} language={language} sending={sending} setSending={setSending}
             editorHeight={editorHeight} setEditorHeight={setEditorHeight} />}
       </main>

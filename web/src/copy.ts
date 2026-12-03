@@ -15,11 +15,6 @@ export const copy = {
       invalidFile: "เลือกไฟล์ .rs ขนาดไม่เกิน 192 KiB",
       checking: "กำลังตรวจ Rust",
       emptySource: "กรุณาใส่ซอร์สโค้ด Rust",
-      guide: [
-        ["เปิดให้ Python เรียกฟังก์ชัน", "ใส่ `#[pyfunction]` เหนือฟังก์ชัน และระบุชนิดของพารามิเตอร์กับค่าคืน"],
-        ["สร้างคลาส Inspector", "ใส่ `#[pyclass]` เหนือ struct และ `#[pymethods]` เหนือ impl ใช้ `#[new]` กำหนดวิธีสร้าง instance"],
-        ["สร้างจากไฟล์เดียว", "ใส่คลาสและฟังก์ชันในไฟล์ .rs เดียว เครื่อง build จัดเตรียมโมดูล PyO3 และ Cargo manifest ให้"],
-      ],
     },
     builder: "เครื่องมือสร้าง wheel",
     editor: "ตัวแก้ไขโค้ด",
@@ -34,28 +29,6 @@ export const copy = {
     build: "สร้าง wheel",
     busy: "กำลังดำเนินการ…",
     guideTitle: "คู่มือเขียนโค้ด",
-    guide: [
-      [
-        "กำหนดชนิดให้ครบ",
-        "ระบุชนิดของพารามิเตอร์และค่าคืน เช่น `str`, `int` และ `list[float]` สมาชิกใน list ต้องเป็นชนิดเดียวกัน",
-      ],
-      [
-        "เก็บค่าแยกแต่ละ instance",
-        "กำหนด field บน `self` ใน `__init__` แล้วอ่านหรือแก้ค่าผ่านเมธอด เว้น type annotation ของ `self` และ `cls`",
-      ],
-      [
-        "ใช้ลูปสะสมค่า",
-        "เปลี่ยน comprehension เป็น `for` กับ `if` ตามตัวอย่างในตัวแก้ไขโค้ด",
-      ],
-      [
-        "ตรวจกรณีขอบ",
-        "ลอง list ว่าง ค่าที่เท่ากับ threshold และเลขเกินช่วง signed 64-bit ซึ่งจะเกิด `OverflowError`",
-      ],
-      [
-        "ใช้ wheel เดียวกับ Python หลายรุ่น",
-        "บน Windows x64 ใช้ไฟล์ abi3 เดียวกันกับ CPython แบบปกติ (เปิด GIL) ได้ตั้งแต่ 3.10 รวมถึง 3.13 และ 3.15 ส่วน 3.16 ยังเป็นรุ่นทดลอง",
-      ],
-    ],
     status: {
       queued: "รอคิว",
       checking: "กำลังตรวจ Python",
@@ -77,7 +50,7 @@ export const copy = {
       submitFailed: "ส่งงาน build ไม่สำเร็จ กรุณาลองอีกครั้ง",
     },
     position: (line: number, column: number) => `บรรทัด ${line} คอลัมน์ ${column}`,
-    comprehension: "เปลี่ยน comprehension เป็นลูป for แล้วสะสมค่าทีละรอบ",
+    comprehension: "ตรวจว่ามี for เพียงชั้นเดียว หรือแยกเป็นลูปเพื่อสะสมค่า",
     loopExample: "ดูตัวอย่างการปรับลูป",
     guideHelp: "ดูคู่มือปรับโค้ด",
     install:
@@ -96,11 +69,6 @@ export const copy = {
       invalidFile: "Choose a .rs file no larger than 192 KiB.",
       checking: "Checking Rust",
       emptySource: "Enter some Rust source code.",
-      guide: [
-        ["Expose a function to Python", "Place `#[pyfunction]` above the function and specify its parameter and return types."],
-        ["Build the Inspector class", "Mark the struct with `#[pyclass]` and the impl with `#[pymethods]`. Define the constructor with `#[new]`."],
-        ["Work in one source file", "Put classes and functions in a single .rs file. The runner supplies the PyO3 module and Cargo manifest."],
-      ],
     },
     builder: "Wheel builder",
     editor: "Source editor",
@@ -115,28 +83,6 @@ export const copy = {
     build: "Build wheel",
     busy: "Working…",
     guideTitle: "Coding guide",
-    guide: [
-      [
-        "Annotate your types",
-        "Annotate every parameter and return value, such as `str`, `int`, and `list[float]`. Use the same type for every item in a list.",
-      ],
-      [
-        "Keep state on each instance",
-        "Assign fields on `self` in `__init__`, then read or update them in methods. Leave `self` and `cls` unannotated.",
-      ],
-      [
-        "Accumulate values in a loop",
-        "Replace comprehensions with `for` and `if`, as shown in the source editor.",
-      ],
-      [
-        "Test edge cases",
-        "Try an empty list, a value equal to the threshold, and an integer beyond the signed 64-bit range, which raises `OverflowError`.",
-      ],
-      [
-        "Use one wheel across Python versions",
-        "On Windows x64 the same abi3 wheel works with standard (GIL-enabled) CPython from 3.10, including 3.13 and 3.15. Python 3.16 is in preview.",
-      ],
-    ],
     status: {
       queued: "Queued",
       checking: "Checking Python",
@@ -161,7 +107,7 @@ export const copy = {
     position: (line: number, column: number) =>
       `Line ${line}, column ${column}`,
     comprehension:
-      "Replace the comprehension with a for loop that accumulates the result.",
+      "Use a single comprehension clause or write explicit loops to accumulate the result.",
     loopExample: "See the loop example",
     guideHelp: "See the coding guide",
     install:

@@ -123,3 +123,21 @@ test("guide contents tracks each chapter, including on short screens", async ({ 
     expect(top).toBeGreaterThanOrEqual(header!.height - 1);
   }
 });
+
+for (const mode of ["python", "rust"]) {
+  test(`reading lesson matches its download and reference in ${mode} mode`, async ({ page }) => {
+    await page.goto(`/?page=guide&mode=${mode}#reading`);
+    const lesson = page.locator("#reading");
+    for (const language of ["en", "th"]) {
+      await page.getByRole("combobox").selectOption(language);
+      await expect(lesson.getByRole("heading")).toHaveText(language === "en" ? "Parse a reading" : "อ่านค่าที่อาจผิดรูป");
+      const file = mode === "rust" ? "reading.rs" : "reading.py";
+      const link = lesson.locator(`a[download="${file}"]`);
+      const url = await link.getAttribute("href");
+      const source = decodeURIComponent(url!.slice(url!.indexOf(",") + 1)).replace(/\r\n/g, "\n").trimEnd();
+      await expect(lesson.locator("pre").first()).toHaveText(source, { useInnerText: false });
+      await expect(page.locator("#reference")).toContainText(mode === "rust" ? "PyResult" : "OverflowError");
+      await expect(page.locator("#workspace-tools")).toContainText("192 KiB");
+    }
+  });
+}
