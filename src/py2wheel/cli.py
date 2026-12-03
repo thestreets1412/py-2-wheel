@@ -10,15 +10,19 @@ from .benchmark import benchmark
 from .build.wheel import BuildLog
 from .compiler import build_wheel, check, transpile
 
-FEATURES = """Types: int (checked i64), float (f64), bool, str (UTF-8), None, list[int|float|bool].
+FEATURES = """Types: int (checked i64), float (f64), bool, str (UTF-8), bytes, None,
+list[int|float|bool|str], dict[str, int], set[int|str], fixed tuples of scalars.
 Classes: scalar instance fields, typed constructors, instance, class and static methods.
-Statements: assignment, initialized annotations, augmented assignment, return,
-if/elif/else, for (range or list), while, break, continue.
+Statements: assignment, initialized annotations, augmented assignment, tuple unpacking,
+return, if/elif/else, for, while, break, continue, pass, standalone calls, raise and try/except.
 Expressions: same-type numeric + - * /, integer // %, string concatenation, unary +/-,
-bool and/or/not, single scalar comparisons, homogeneous list literals,
-read-only indexing, positional non-recursive calls.
-Built-ins: range(1-3 ints) in for, len(list or str), abs(number), min/max(list or
-two matching numbers), sum(list[int] or list[bool])."""
+bool and/or, scalar comparisons including chains, membership, indexing,
+list, str and bytes slicing, list/set/dict comprehensions with one generator.
+Calls: positional or keyword arguments and scalar literal defaults for compiled functions.
+Methods: list.append, set.add/discard, str.strip/split/join/encode, bytes.decode and dict.get.
+Built-ins: range, enumerate, zip (in for loops), len, abs, min/max, sum, any/all, sorted,
+int/float/str/bool conversions, bytes, set, and positional print.
+Imports: selected functions and constants from math."""
 
 STARTER = """def count_defects(scores: list[float], threshold: float) -> int:
     count: int = 0

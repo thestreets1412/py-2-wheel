@@ -2,11 +2,11 @@ import type { SourceLanguage as Mode } from "./copy";
 
 export function SourceInk({ source, mode }: { source: string; mode: Mode }) {
   const tokens = mode === "rust"
-    ? /(\/\/.*|#\[[^\]\n]+\]|"(?:[^"\\]|\\.)*"|\b(?:fn|let|mut|pub|if|else|return|for|while|in|match|use|struct|impl|Self|self)\b|\b(?:[iu](?:8|16|32|64|128|size)|f32|f64|bool|true|false|\d+)\b)/g
+    ? /(\/\/.*|#\[[^\]\n]+\]|"(?:[^"\\]|\\.)*"|\br#[A-Za-z_]\w*|\b(?:as|async|await|break|const|continue|crate|dyn|else|enum|extern|fn|for|if|impl|in|let|loop|match|mod|move|mut|pub|ref|return|self|Self|static|struct|super|trait|type|unsafe|use|where|while|abstract|become|box|do|final|macro|override|priv|try|typeof|unsized|virtual|yield)\b|\b(?:[iu](?:8|16|32|64|128|size)|f32|f64|bool|true|false|\d+)\b)/g
     :
-    /(#.*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|@(?:classmethod|staticmethod)\b|\b(?:class|def|for|if|in|return|else|while|elif|and|or|not|from|import|self|cls|print|sum)\b|\b(?:int|float|str|list|bool|None|True|False|\d+(?:\.\d+)?)\b)/g;
+    /(#.*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|@(?:classmethod|staticmethod)\b|\b(?:and|as|assert|async|await|break|class|continue|def|del|elif|else|except|finally|for|from|global|if|import|in|is|lambda|nonlocal|not|or|pass|raise|return|try|while|with|yield)\b|\b(?:int|float|str|list|bool|None|True|False|\d+(?:\.\d+)?)\b)/g;
   return source.split(tokens).map((part, i) => {
-    if (i % 2 === 0) return part;
+    if (i % 2 === 0 || (mode === "rust" && part.startsWith("r#"))) return part;
     const kind = (mode === "python" ? part.startsWith("#") : part.startsWith("//"))
       ? "comment"
       : /^['"]/.test(part)

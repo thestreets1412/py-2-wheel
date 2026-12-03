@@ -52,3 +52,16 @@ def test_class_diagnostics(source, line, reason):
     with pytest.raises(CompileError, match=reason) as error:
         analyze(source, "model.py")
     assert (error.value.path, error.value.line) == ("model.py", line)
+
+
+def test_decorator_resolves_module_names_at_class_definition():
+    cls = """\
+class Model:
+    @staticmethod
+    def read() -> int:
+        return 1
+"""
+    function = "def staticmethod(x: int) -> int:\n    return x\n"
+    assert analyze(cls + function).classes[0].methods[0].kind == "static"
+    with pytest.raises(CompileError, match="must refer to the built-in decorator"):
+        analyze(function + cls)

@@ -49,7 +49,17 @@ def write_project(root: Path, module: Module, name: str) -> None:
     """Populate a private staging directory for the typed Python frontend."""
     write_crate(root, name, generate(module, name))
     def stub(sig: Signature, receiver: str = "", owner: str = "") -> str:
-        params = [f"{n}: {t.value}" for n, t in sig.params]
+        defaults = sig.default_values
+        params = []
+        for n, t in sig.params:
+            param = f"{n}: {t.value}"
+            if n in defaults:
+                value = defaults[n].value
+                default = repr(value)
+                if isinstance(value, float) and value in (float("inf"), float("-inf")):
+                    default = "..."
+                param += f" = {default}"
+            params.append(param)
         if receiver:
             params.insert(0, receiver)
         result = f'"{owner}"' if sig.result == Type.SELF else sig.result.value

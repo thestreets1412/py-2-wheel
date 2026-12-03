@@ -1,5 +1,21 @@
 # สร้าง Windows wheel บน Linux
 
+## เปิดเว็บผ่าน HTTPS บน Railway
+
+เปิด [rustpy2wheel](https://py-2-wheel-production.up.railway.app/) แล้วกรอกชื่อผู้ใช้ `wheel` กับรหัสที่ตั้งไว้สำหรับ deployment นี้ ผู้ดูแลอ่านรหัสได้จาก `%LOCALAPPDATA%\rustpy2wheel-railway-access.txt` บนเครื่องที่ใช้ตั้งค่า Railway
+
+โหมดนี้ใช้ `PY2WHEEL_PUBLIC_HOST` เป็นชื่อโฮสต์และ `PY2WHEEL_ACCESS_HASH` เป็น SHA-256 ของรหัสแบบสุ่ม ตั้ง Railway domain ให้ชี้ไปพอร์ต 8766 เว็บตรวจรหัสก่อนให้เข้าถึงทั้งหน้าเว็บและ API ใช้สำหรับเจ้าของที่ส่งซอร์สที่เชื่อถือได้
+
+## เปิดเว็บทดสอบส่วนตัวบน Railway
+
+Dockerfile ที่ราก repo สร้างหน้าเว็บและติดตั้งเครื่องมือ cross-compile ลงใน Linux container เดียว เมื่อเปิด service แบบ SSH โดยเว้น `PY2WHEEL_PUBLIC_HOST` เว็บฟังที่ `127.0.0.1:8766` ภายใน container เมื่อ service ทำงานแล้ว เปิด PowerShell บนเครื่องที่ตั้ง SSH alias `rustpy2wheel-private` แล้วรัน
+
+~~~powershell
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8766:127.0.0.1:8766 rustpy2wheel-private
+~~~
+
+เปิด [เว็บผ่าน SSH](http://127.0.0.1:8766) ขณะที่ PowerShell ยังเปิดอยู่ กด Ctrl+C เพื่อปิด tunnel เว็บใช้ SQLite ใน container ให้ดาวน์โหลด wheel ที่ต้องการเก็บก่อน redeploy
+
 รันจากราก repo ใน PowerShell ที่เปิด Docker แบบ Linux containers สคริปต์สร้าง crate จากซอร์ส Python และ Rust บน Linux แล้วใช้ Maturin กับ target `x86_64-pc-windows-msvc` ทั้งสามงานใช้ Cargo.lock ของโปรเจกต์
 
 เตรียม import library สำหรับ Python stable ABI จากแพ็กเกจ CPython x64 บน NuGet ตัว linker ต้องใช้เพียง `python3.lib` ขั้นนี้ใช้ Python บนเครื่องที่เรียก Docker เพื่อแตกไฟล์ ZIP

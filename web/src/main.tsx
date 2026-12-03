@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { copy, type Copy, type Language, type Notice, type SourceLanguage as Mode } from "./copy";
 import "./style.css";
@@ -24,21 +24,19 @@ const initial = {
   jobId: "",
 };
 const rustInitial = { source: rustSource.trimEnd(), name: "demo", file: "add.rs", jobId: "" };
-type SavedDraft = Partial<typeof initial> & { until?: number };
+type SavedDraft = Partial<typeof initial> & { until?: number; beforeSample?: typeof initial | null };
 const unsavedDrafts = new Map<string, SavedDraft>();
 
 function readDraft(key: string): SavedDraft {
-  const inMemory = unsavedDrafts.get(key);
-  if (inMemory) return inMemory;
   try {
-    return JSON.parse(sessionStorage.getItem(key) || "{}") ?? {};
+    const saved = unsavedDrafts.get(key) ?? JSON.parse(sessionStorage.getItem(key) || "{}") ?? {};
+    return saved.until && saved.until <= Date.now() ? {} : saved;
   } catch {
     return {};
   }
 }
 function restore(key: string, initial: typeof rustInitial) {
   const saved = readDraft(key);
-  if (saved.until && saved.until <= Date.now()) return initial;
   return {
     source: saved.source ?? initial.source,
     file: saved.file ?? initial.file,
@@ -69,11 +67,14 @@ const requestNotices: Partial<Record<number, Notice>> = {
 
 function preferredLanguage(): Language {
   try {
-    return localStorage.getItem("py2wheel-language") === "en" ? "en" : "th";
+    return localStorage.getItem("py2wheel-language") === "th" ? "th" : "en";
   } catch {
-    return "th";
+    return "en";
   }
 }
+
+const MIN_EDITOR_HEIGHT = 176;
+const MAX_EDITOR_HEIGHT = 1200;
 
 function classExample(mode: Mode) {
   const rust = mode === "rust";
@@ -85,18 +86,23 @@ function classExample(mode: Mode) {
 
 function Guide({ text, mode, language }: { text: Copy; mode: Mode; language: Language }) {
   const th = language === "th";
+  const referenceLabel = th ? "ข้อกำหนดของโค้ด" : "Code reference";
   const topics = [
     ["functions", th ? "ฟังก์ชัน" : "Functions"], ["classes", th ? "คลาสและไฟล์ OOP" : "Classes and OOP files"],
+    ["count-rows", th ? "นับข้อความที่ซ้ำกัน" : "Count repeated rows"],
     ["guide-install", th ? "สร้างและติดตั้ง" : "Build and install"], ["errors", th ? "แก้ปัญหา" : "Troubleshooting"],
-    ["reference", th ? "ข้อกำหนดของโค้ด" : "Code reference"],
+    ["reference", referenceLabel],
   ];
   const [currentTopic, setCurrentTopic] = useState("functions");
   useEffect(() => {
     const chapters = document.querySelectorAll<HTMLElement>(".guide-article .lesson, #reference");
     function trackReading() {
+      const anchorTop = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop)
+        + parseFloat(getComputedStyle(chapters[0]).scrollMarginTop);
+      const readingLine = Math.max(window.innerHeight * 0.25, anchorTop + 1);
       let current = "functions";
       for (const chapter of chapters) {
-        if (chapter.getBoundingClientRect().top > window.innerHeight * 0.25) break;
+        if (chapter.getBoundingClientRect().top > readingLine) break;
         current = chapter.id;
       }
       setCurrentTopic(current);
@@ -118,7 +124,7 @@ function Guide({ text, mode, language }: { text: Copy; mode: Mode; language: Lan
       </aside>
       <article className="guide-article">
       <GuideLessons language={language} mode={mode} fn={mode === "rust" ? rustInitial : initial} cls={classExample(mode)} />
-      <h2 id="reference">{topics[4][1]}</h2>
+      <h2 id="reference">{referenceLabel}</h2>
       {(mode === "rust" ? text.rust.guide : text.guide).map(([title, description], index) => (
         <div key={index}>
           <h3 id={index === 2 ? "loops" : undefined}>{title}</h3>
@@ -148,6 +154,21 @@ function App() {
   const guidePage = new URLSearchParams(location.search).get("page") === "guide";
   const [language, setLanguage] = useState(preferredLanguage);
   const [sending, setSending] = useState(false);
+  const [editorHeight, setEditorHeight] = useState(320);
+  const navbar = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const header = navbar.current;
+    if (!header) return;
+    const root = document.documentElement;
+    const measure = () => root.style.setProperty("--navbar-height", header.offsetHeight + "px");
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(header);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--navbar-height");
+    };
+  }, []);
   const text = copy[language];
   const [mode, setMode] = useState<Mode>(() => {
     const requested = new URLSearchParams(location.search).get("mode");
@@ -182,7 +203,7 @@ function App() {
     }
   }, [language]);
   return (<>
-      <header>
+      <header ref={navbar}>
         <div className="top">
           <strong className="brand">
             <span className="wheel-mark" aria-hidden="true" /> rustpy2wheel
@@ -227,14 +248,30 @@ function App() {
           ))}
         </div>
         {guidePage ? <Guide text={text} mode={mode} language={language} /> :
-          <Workspace key={mode} mode={mode} language={language} sending={sending} setSending={setSending} />}
+          <Workspace key={mode} mode={mode} language={language} sending={sending} setSending={setSending}
+            editorHeight={editorHeight} setEditorHeight={setEditorHeight} />}
       </main>
+      <footer className="site-footer" lang="en">
+        <div className="footer-credit">
+          <h2>Built by <span>Minotaur</span></h2>
+          <p>Systems engineer interested in computer vision, machine learning, and deep learning.</p>
+          <p>I built rustpy2wheel to make wheels for Windows PCs where users lack permission to install Rust.</p>
+        </div>
+        <a className="repository-link" href="https://github.com/thestreets1412/py-2-wheel">
+          GitHub repository <span aria-hidden="true">↗</span>
+        </a>
+      </footer>
   </>);
 }
 
-function Workspace({ mode, language, sending, setSending }: {
+function Workspace({ mode, language, sending, setSending, editorHeight, setEditorHeight }: {
   mode: Mode; language: Language; sending: boolean; setSending: (value: boolean) => void;
+  editorHeight: number; setEditorHeight: (value: number) => void;
 }) {
+  const resizeDrag = useRef<{ pointer: number; y: number; height: number } | null>(null);
+  function resizeEditor(height: number) {
+    setEditorHeight(Math.min(MAX_EDITOR_HEIGHT, Math.max(MIN_EDITOR_HEIGHT, height)));
+  }
   const rust = mode === "rust";
   const base = copy[language];
   const text = rust ? {
@@ -248,7 +285,7 @@ function Workspace({ mode, language, sending, setSending }: {
   const preview = previewClass ? classSeed : seed;
   const storageKey = rust ? "rustpy2wheel-rust-draft" : "workspace";
   const [draft, setDraft] = useState(() => restore(storageKey, seed));
-  const [beforeSample, setBeforeSample] = useState<typeof initial | null>(null);
+  const [beforeSample, setBeforeSample] = useState(() => readDraft(storageKey).beforeSample ?? null);
   const [target, setTarget] = useState<Target | null>();
   // Runners that predate language negotiation accept Python only.
   const supported = !!target && (target.languages ?? ["python"]).includes(mode);
@@ -258,6 +295,33 @@ function Workspace({ mode, language, sending, setSending }: {
   const leaveEditor = useRef(false);
   const numbers = useRef<HTMLPreElement>(null);
   const ink = useRef<HTMLPreElement>(null);
+  useLayoutEffect(() => {
+    const field = editor.current;
+    const gutter = numbers.current;
+    const highlight = ink.current;
+    if (!field || !gutter || !highlight) return;
+    // Match the text viewport when native scrollbars take up space.
+    const syncScroll = () => {
+      gutter.scrollTop = field.scrollTop;
+      highlight.scrollTop = field.scrollTop;
+      highlight.scrollLeft = field.scrollLeft;
+    };
+    const resize = () => {
+      highlight.style.width = field.clientWidth + "px";
+      const height = field.clientHeight + "px";
+      highlight.style.height = height;
+      gutter.style.height = height;
+      syncScroll();
+    };
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(field);
+    field.addEventListener("scroll", syncScroll);
+    return () => {
+      observer.disconnect();
+      field.removeEventListener("scroll", syncScroll);
+    };
+  }, []);
   const upload = useRef<HTMLInputElement>(null);
   const busy =
     sending ||
@@ -267,7 +331,7 @@ function Workspace({ mode, language, sending, setSending }: {
     const now = Date.now();
     const until = previous.source === draft.source && previous.until && previous.until > now
       ? previous.until : now + 86400000;
-    const saved = { ...draft, until };
+    const saved = { ...draft, until, beforeSample };
     try {
       sessionStorage.setItem(storageKey, JSON.stringify(saved));
       unsavedDrafts.delete(storageKey);
@@ -282,7 +346,7 @@ function Workspace({ mode, language, sending, setSending }: {
       Math.max(0, until - Date.now()),
     );
     return () => clearTimeout(timer);
-  }, [draft, storageKey]);
+  }, [draft, beforeSample, storageKey]);
   useEffect(() => {
     const controller = new AbortController();
     fetch("/api/target", { signal: controller.signal })
@@ -451,7 +515,7 @@ function Workspace({ mode, language, sending, setSending }: {
                   }
                 }}
               />
-              <div className="code">
+              <div className="code" id="source-editor" style={{ height: editorHeight }}>
                 <pre aria-hidden="true" ref={numbers}>
                   {draft.source
                     .split("\n")
@@ -521,17 +585,44 @@ function Workspace({ mode, language, sending, setSending }: {
                       );
                     }}
                     onChange={(e) => edit({ source: e.target.value })}
-                    onScroll={(e) => {
-                      if (numbers.current)
-                        numbers.current.scrollTop = e.currentTarget.scrollTop;
-                      if (ink.current) {
-                        ink.current.scrollTop = e.currentTarget.scrollTop;
-                        ink.current.scrollLeft = e.currentTarget.scrollLeft;
-                      }
-                    }}
                   />
                 </div>
               </div>
+              <div
+                className="editor-resize"
+                role="separator"
+                tabIndex={0}
+                aria-orientation="horizontal"
+                aria-label={language === "th" ? "ปรับความสูงตัวแก้ไขโค้ด" : "Resize source editor"}
+                aria-controls="source-editor"
+                aria-valuemin={MIN_EDITOR_HEIGHT}
+                aria-valuemax={MAX_EDITOR_HEIGHT}
+                aria-valuenow={editorHeight}
+                onPointerDown={(event) => {
+                  if (!event.isPrimary || event.button !== 0) return;
+                  event.preventDefault();
+                  event.currentTarget.focus({ preventScroll: true });
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  resizeDrag.current = { pointer: event.pointerId, y: event.clientY, height: editorHeight };
+                }}
+                onPointerMove={(event) => {
+                  const drag = resizeDrag.current;
+                  if (drag?.pointer === event.pointerId) resizeEditor(drag.height + event.clientY - drag.y);
+                }}
+                onLostPointerCapture={() => { resizeDrag.current = null; }}
+                onKeyDown={(event) => {
+                  const heights: Record<string, number> = {
+                    ArrowUp: editorHeight - 24,
+                    ArrowDown: editorHeight + 24,
+                    Home: MIN_EDITOR_HEIGHT,
+                    End: MAX_EDITOR_HEIGHT,
+                  };
+                  const height = heights[event.key];
+                  if (typeof height !== "number") return;
+                  event.preventDefault();
+                  resizeEditor(height);
+                }}
+              />
               <div className="foot">
                 <span id="indent-help">
                   {language === "th"

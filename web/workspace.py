@@ -1,6 +1,7 @@
 """Local SQLite storage; each operation owns its connection and transaction."""
 import hashlib
 import json
+import os
 import secrets
 import sqlite3
 import subprocess
@@ -10,7 +11,7 @@ from importlib.metadata import version
 from tempfile import TemporaryDirectory
 from pathlib import Path
 
-from py2wheel.build.wheel import CROSS_IMAGE, build, cross_python_library
+from py2wheel.build.wheel import CROSS_IMAGE, build
 from py2wheel.build.rust import build_rust
 from py2wheel.benchmark import sample
 from py2wheel.compiler import analyze
@@ -47,7 +48,7 @@ class Workspace:
         self.target = target
         self.versions = {"py2wheel": version("py2wheel"), "pyo3": PYO3_VERSION, "maturin": MATURIN_VERSION}
         rustc = ["rustc", "--version"]
-        if cross_python_library() is not None:
+        if os.getenv("PY2WHEEL_DOCKER_PYTHON_LIBS"):
             rustc = ["docker", "run", "--rm", "--platform", "linux/amd64", "--entrypoint", "rustc",
                      CROSS_IMAGE, "--version"]
         try:

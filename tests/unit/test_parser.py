@@ -12,9 +12,9 @@ def test_signature():
 
 @pytest.mark.parametrize("source,line", [
     ("import os", 1), ("def f(x):\n return x", 1),
-    ("def f(x: bytes) -> int:\n return 1", 1),
+    ("def f(x: complex) -> int:\n return 1", 1),
     ("def f() -> int:\n return 1\ndef f() -> int:\n return 2", 3),
-    ("def broken(.", 1), ("def f(x: int=1) -> int:\n return x", 1),
+    ("def broken(.", 1), ("def f(x: int=True) -> int:\n return x", 1),
     ("def ｉｆ() -> int:\n return 1", 1),
 ])
 def test_reject(source, line):

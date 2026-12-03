@@ -1,4 +1,5 @@
 """Local Phase C application. Launch with the CPython used to build the wheel."""
+import hashlib
 import io
 import json
 import os
@@ -12,7 +13,7 @@ from threading import Event, Thread
 
 from authlib.integrations.flask_client import OAuth
 from authlib.integrations.base_client.errors import OAuthError
-from flask import Flask, abort, g, jsonify, redirect, request, send_file, send_from_directory, session
+from flask import Flask, Response, abort, g, jsonify, redirect, request, send_file, send_from_directory, session
 from requests.exceptions import RequestException
 from joserfc.errors import JoseError
 from filelock import FileLock
@@ -37,10 +38,13 @@ PROVIDERS = {
 }
 
 
-def create_app(store, port):
+def create_app(store, port, public_host=None, password_hash=None):
+    if public_host and not re.fullmatch(r"[a-f0-9]{64}", password_hash or ""):
+        raise ValueError("HTTPS access requires PY2WHEEL_ACCESS_HASH")
     app = Flask(__name__, static_folder=None)
     app.config.update(SECRET_KEY=store.secret, MAX_CONTENT_LENGTH=256 * 1024,
                       SESSION_COOKIE_NAME=f"py2wheel_{port}", SESSION_COOKIE_HTTPONLY=True,
+                      SESSION_COOKIE_SECURE=bool(public_host),
                       SESSION_COOKIE_SAMESITE="Lax", SESSION_REFRESH_EACH_REQUEST=False,
                       PERMANENT_SESSION_LIFETIME=30 * DAY)
     oauth = OAuth(app)
@@ -61,10 +65,22 @@ def create_app(store, port):
 
     @app.before_request
     def local_session():
-        if request.host not in {f"localhost:{port}", f"127.0.0.1:{port}"}:
-            abort(403)
+        if public_host:
+            if request.host != public_host or request.headers.get("X-Forwarded-Proto") != "https":
+                abort(403)
+            auth = request.authorization
+            password = (auth.password or "") if auth and auth.type == "basic" else ""
+            supplied = hashlib.sha256(password.encode("utf-8")).hexdigest()
+            if not (auth and auth.username == "wheel" and secrets.compare_digest(supplied, password_hash)):
+                return Response("Sign in to rustpy2wheel", 401,
+                                {"WWW-Authenticate": 'Basic realm="rustpy2wheel"'})
+            origin = f"https://{public_host}"
+        else:
+            if request.host not in {f"localhost:{port}", f"127.0.0.1:{port}"}:
+                abort(403)
+            origin = request.host_url.rstrip("/")
         if request.method not in ("GET", "HEAD", "OPTIONS"):
-            if request.headers.get("Origin") not in (None, request.host_url.rstrip("/")) or not request.is_json:
+            if request.headers.get("Origin") not in (None, origin) or not request.is_json:
                 abort(403)
         if request.path.startswith("/assets/"):
             return
@@ -256,6 +272,8 @@ def main():
         raise SystemExit("Build the UI first with npm --prefix web run build")
     root = Path(os.getenv("PY2WHEEL_DATA_DIR") or Path(os.getenv("LOCALAPPDATA", Path.home())) / "Py2Wheel")
     root.mkdir(parents=True, exist_ok=True)
+    public_host = os.getenv("PY2WHEEL_PUBLIC_HOST")
+    password_hash = os.environ.pop("PY2WHEEL_ACCESS_HASH", None)
     port = int(os.getenv("PY2WHEEL_PORT", "8766"))
     with FileLock(root / "runner.lock", timeout=0), ThreadPoolExecutor(max_workers=1) as pool:
         target = f"CPython {WHEEL_PYTHON_MIN}+ (GIL) · {WINDOWS_PLATFORM} · abi3" if cross_python_library() else TARGET
@@ -266,7 +284,9 @@ def main():
             while not stop.wait(30):
                 store.cleanup()
 
-        server = make_server("127.0.0.1", port, create_app(store, port), threaded=True, request_handler=PrivateLog)
+        bind = "0.0.0.0" if public_host else "127.0.0.1"
+        server = make_server(bind, port, create_app(store, port, public_host, password_hash),
+                             threaded=True, request_handler=PrivateLog)
         worker = Thread(target=housekeeping, daemon=True)
         worker.start()
         try:

@@ -1,4 +1,5 @@
 import math
+import operator
 import os
 import py_compile
 import sys
@@ -26,6 +27,20 @@ def test_float_comparison():
     assert equivalent([math.nan, -0.0], [math.nan, -0.0])
     assert not equivalent(-0.0, 0.0)
     assert not equivalent(True, 1)
+
+
+def test_benchmark_keeps_mutable_arguments_separate(tmp_path, monkeypatch):
+    source = tmp_path / "example.py"
+    source.write_text("""def pop_value(row: dict[str, int], key: str) -> int:
+    value = row[key]
+    row[key] = 0
+    return value
+""")
+    # getitem returns the current value but omits the overwrite.
+    monkeypatch.setitem(sys.modules, "example_native",
+                        SimpleNamespace(pop_value=operator.getitem))
+    with pytest.raises(ValueError, match="reference and native results differ"):
+        benchmark(source, "example_native", trust_source=True, arguments=[{"x": 2}, "x"])
 
 
 def test_probe_excludes_work(tmp_path):

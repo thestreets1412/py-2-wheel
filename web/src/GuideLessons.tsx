@@ -1,5 +1,7 @@
 import { CodeSample } from "./SourceInk";
 import type { Language, SourceLanguage } from "./copy";
+import pythonCounts from "../../examples/count_rows.py?raw";
+import rustCounts from "../../examples/rust2wheel/count_rows.rs?raw";
 
 type Example = { name: string; source: string };
 
@@ -8,6 +10,8 @@ export function GuideLessons({ language, mode, fn, cls }: {
 }) {
   const th = language === "th";
   const rust = mode === "rust";
+  const countSource = rust ? rustCounts : pythonCounts;
+  const countFile = rust ? "count_rows.rs" : "count_rows.py";
   const install = th ? "สร้างและติดตั้ง wheel" : "Build and install the wheel";
   return <>
     <p>{th
@@ -36,7 +40,8 @@ export function GuideLessons({ language, mode, fn, cls }: {
         <li><a href="/#workspace">{th ? "เปิดพื้นที่ทำงาน" : "Open the workspace"}</a>{th ? " เลือก " : ", select "}{rust ? "Rust → Wheel" : "Python → Wheel"}{th ? " แล้วกด “เปิดไฟล์” และเลือกไฟล์ที่ดาวน์โหลด" : ", then use the open-file button to choose your download."}</li>
         <li>{th ? "ตั้งชื่อโมดูลเป็น " : "Set the module name to "}<code>{cls.name}</code>{th ? " แล้วทำตามขั้นสร้างและติดตั้งด้านล่าง" : " and follow the build and install steps below."}</li>
       </ol>
-      {!rust && <p>{th ? "เมื่อนำคลาสของคุณเองมาใช้ ให้รวมโค้ดในไฟล์ .py เดียว ระบุชนิดของพารามิเตอร์และค่าคืน แล้วกำหนดค่าเริ่มต้นของฟิลด์ใน __init__ ปัจจุบันตัวแปลง Python ยังไม่รองรับ import, การสืบทอดคลาส หรือ @dataclass" : "For your own class, use one .py file, annotate parameters and return values, and initialize fields in __init__. The Python compiler currently excludes imports, inheritance and @dataclass."}</p>}
+      {!rust && <p>{th ? "เมื่อนำคลาสของคุณเองมาใช้ ให้รวมโค้ดในไฟล์ .py เดียว ระบุชนิดของพารามิเตอร์และค่าคืน แล้วกำหนดค่าเริ่มต้นของฟิลด์ใน __init__ ใช้ import จาก math ได้เฉพาะฟังก์ชันและค่าคงที่ที่รองรับ ส่วนการสืบทอดคลาสและ @dataclass ยังไม่รองรับ" : "For your own class, use one .py file, annotate parameters and return values, and initialize fields in __init__. Imports support selected functions and constants from math. Inheritance and @dataclass remain outside the supported syntax."}</p>}
+      {!rust && <p>{th ? "ใช้ชื่อ type หรือ match กับพารามิเตอร์ เมธอด และฟิลด์ได้ ตัวแปรท้องถิ่นชื่อ len จะบัง built-in len ภายในฟังก์ชัน ส่วน print แบบ positional ใช้ได้ในฟังก์ชันที่คอมไพล์แล้วและเขียนไปยัง stdout ตอนเรียก wheel" : "Parameters, methods and fields can use names such as type and match. A local named len shadows the len built-in within its function. Positional print inside a compiled function writes to stdout when called from Python."}</p>}
       <p>{th ? "อีกวิธีคือกด “ตัวอย่างคลาส” ในพื้นที่ทำงาน เว็บจะใส่โค้ดเดียวกันให้พร้อมชื่อโมดูล " : "Alternatively, select “Class example” in the workspace to load the same code and module name "}<code>{cls.name}</code>{th ? " ภายในมี Inspector เป็นแม่แบบสำหรับสร้างตัวตรวจคะแนน แต่ละตัวจำเกณฑ์ของตัวเองไว้ใน threshold จึงตรวจหลายคะแนนได้โดยไม่ต้องส่งเกณฑ์ทุกครั้ง" : ". Its Inspector class is a template for score checkers. Each checker keeps its own threshold, so you can check many scores without passing the cutoff each time."}</p>
       <p>{rust
         ? (th ? "ในช่องโค้ด #[pyclass] เปิดให้ Python ใช้ struct เป็นคลาส ส่วน #[pymethods] รวมเมธอดของคลาส #[new] สร้างตัวตรวจ &self อ่านค่าของตัวนั้น และ &mut self ใช้ตอนแก้เกณฑ์" : "In the editor, #[pyclass] exposes the struct as a class, #[pymethods] groups its methods and #[new] creates a checker. &self reads that checker and &mut self lets a method change its cutoff.")
@@ -45,6 +50,20 @@ export function GuideLessons({ language, mode, fn, cls }: {
       <CodeSample>{`from ${cls.name} import Inspector\ncheck = Inspector(0.8)\nprint(check.is_defect(0.9))  # True\ncheck.set_threshold(0.95)\nprint(check.is_defect(0.9))  # False`}</CodeSample>
       <p>{th ? "ลองอีกสองเมธอดที่เรียกผ่านชื่อคลาสได้เลย: from_percent เป็น class method ที่สร้างตัวตรวจใหม่จากเปอร์เซ็นต์ ส่วน valid_score เป็น static method ที่ตรวจว่าคะแนนอยู่ในช่วง 0 ถึง 1" : "Two methods can be called on the class itself. The class method from_percent builds a new checker from a percentage. The static method valid_score checks whether a score is between 0 and 1."}</p>
       <CodeSample>{`other = Inspector.from_percent(80.0)\nprint(other.is_defect(0.9))  # True\nprint(Inspector.valid_score(1.2))  # False`}</CodeSample>
+    </section>
+    <section className="lesson" id="count-rows">
+      <h2>{th ? "นับข้อความที่ซ้ำกัน" : "Count repeated rows"}</h2>
+      <p>{th
+        ? "ดาวน์โหลดตัวอย่างแล้วเปิดในพื้นที่ทำงาน ตั้งชื่อโมดูลเป็น row_counts ฟังก์ชันจะข้ามบรรทัดว่างและคืนจำนวนตามลำดับที่พบข้อความครั้งแรก"
+        : "Download the example and open it in the workspace with the module name row_counts. The function skips blank rows and returns counts in first-seen order."}</p>
+      <a download={countFile} href={"data:text/plain;charset=utf-8," + encodeURIComponent(countSource)}>
+        {th ? "ดาวน์โหลด" : "Download"} {countFile}
+      </a>
+      <details>
+        <summary>{th ? "ดูโค้ดทั้งไฟล์" : "View the complete source file"}</summary>
+        <CodeSample mode={mode}>{countSource.trimEnd()}</CodeSample>
+      </details>
+      <CodeSample>{`from row_counts import count_rows\nprint(count_rows([" ข ", "ก", "ข", ""]))  # {'ข': 2, 'ก': 1}`}</CodeSample>
     </section>
     <section className="lesson" id="guide-install">
       <h2>{install}</h2>

@@ -17,7 +17,7 @@ CROSS_IMAGE = "rustpy2wheel-cross:local"
 
 
 def cross_python_library() -> Path | None:
-    directory = os.getenv("PY2WHEEL_DOCKER_PYTHON_LIBS")
+    directory = os.getenv("PY2WHEEL_DOCKER_PYTHON_LIBS") or os.getenv("PY2WHEEL_LINUX_PYTHON_LIBS")
     return Path(directory).resolve() if directory else None
 
 
@@ -39,6 +39,10 @@ class BuildError(RuntimeError):
 def run(stage: str, command: list[str], cwd: Path, report: Callable[[BuildLog], None] | None) -> None:
     # Maturin stages the extension under target/maturin after Cargo releases its lock.
     env = dict(os.environ, PYO3_PYTHON=sys.executable, CARGO_TARGET_DIR=str(cwd / "target"))
+    if os.getenv("PY2WHEEL_LINUX_PYTHON_LIBS"):
+        env.pop("PYO3_PYTHON", None)
+        env.update(PYO3_CROSS_LIB_DIR=os.environ["PY2WHEEL_LINUX_PYTHON_LIBS"],
+                   PYO3_CROSS_PYTHON_VERSION=WHEEL_PYTHON_MIN)
     try:
         process = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True,
                                  encoding="utf8", errors="replace", check=False)
@@ -84,8 +88,10 @@ def package_wheel(root: Path, name: str, output: Path, report: Callable[[BuildLo
     if libraries is None:
         command = [sys.executable, "-I", "-m", "maturin", "build", "--locked", "--release",
                    "--interpreter", sys.executable, "--out", "wheels"]
-    else:
+    elif os.getenv("PY2WHEEL_DOCKER_PYTHON_LIBS"):
         command = cross_command(root, libraries)
+    else:
+        command = ["maturin", "build", "--locked", "--release", "--target", WINDOWS_TARGET, "--out", "wheels"]
     run("maturin build", command, root, report)
     wheels = list((root / "wheels").glob("*.whl"))
     if len(wheels) != 1:
