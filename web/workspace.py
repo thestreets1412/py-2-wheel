@@ -107,7 +107,7 @@ class Workspace:
             db.execute("UPDATE jobs SET source=NULL WHERE source_until<=? AND source IS NOT NULL", (now,))
             db.execute("DELETE FROM sessions WHERE expires<=?", (now,))
 
-    def submit(self, key, owner, name, source, language="python", library_set_id=CORE_LIBRARY_SET):
+    def submit(self, key, owner, name, source, language="python", library_set_id=CORE_LIBRARY_SET, reserve=None):
         library_set(library_set_id, language)
         now = time.time()
         job = dict(id=key, module=name, language=language, status="queued", expires=now + DAY,
@@ -126,6 +126,8 @@ class Workspace:
                 raise JobConflict("Job ID unavailable")
             if db.execute("SELECT 1 FROM jobs WHERE json_extract(data,'$.status') IN ('queued','checking','building')").fetchone():
                 raise RunnerBusy("Runner busy")
+            if reserve is not None:
+                reserve()
             db.execute("INSERT INTO jobs VALUES (?,?,?,?,?,?,NULL)", (key, owner, source, now + DAY, now + DAY, json.dumps(job)))
         try:
             self.pool.submit(self.compile, job.copy(), source)

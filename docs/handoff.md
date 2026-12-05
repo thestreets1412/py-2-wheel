@@ -4,7 +4,10 @@
 
 ## เตรียมปล่อยรุ่น GitHub sign-in
 
-- รุ่นใน workspace ถอดด่าน `wheel` บน HTTPS และตรวจการตั้งค่า Supabase GitHub ก่อนเริ่มเซิร์ฟเวอร์ ตรวจ Data API ของ production แล้วได้ HTTP 400 รหัส `42703` เนื่องจากยังขาด `source_revisions.library_set` ต้องใช้ migration สามไฟล์วันที่ `20261205` ตามลำดับก่อนปล่อย CLI ในเครื่องยังไม่มี Supabase management session
+- รุ่นใน workspace ถอดด่าน `wheel` บน HTTPS และตรวจการตั้งค่า Supabase GitHub ก่อนเริ่มเซิร์ฟเวอร์ ตรวจ Data API ของ production แล้วได้ HTTP 400 รหัส `42703` เนื่องจากยังขาด `source_revisions.library_set` ต้องใช้ migration สี่ไฟล์วันที่ `20261205` ตามลำดับก่อนปล่อย CLI ในเครื่องยังไม่มี Supabase management session
+
+- กำหนด 5 งานต่อบัญชีต่อวันตามเวลาไทย งานที่ compiler แจ้งข้อผิดพลาดนับหนึ่งครั้ง คิวเต็มและการลองส่ง ID เดิมไม่กินสิทธิ์เพิ่ม ยกเว้น GitHub ID `81806285` ของ `thestreets1412` ตรวจจาก auth.identities บนฐานข้อมูล [migration โควตา](../supabase/migrations/20261205040000_limit_daily_builds.sql) ทดสอบฐานข้อมูลในเครื่องผ่านกรณีครั้งที่หก, retry, ข้ามวัน, เจ้าของ และ anonymous ส่วนชุดทดสอบ API ผ่าน 10 กรณี
+- โควตาจำกัดจำนวนงานต่อบัญชี ตัว compiler ปัจจุบันอยู่ใน container เดียวกับเว็บ เมื่อเปิดให้บัญชีภายนอกส่ง Rust ควรแยก runner ออกจาก environment และฐานข้อมูลเซสชันของเว็บก่อนใช้งานสาธารณะ
 
 ## รีวิวหลัง Phase 5
 

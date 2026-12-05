@@ -84,6 +84,7 @@ const requestNotices: Partial<Record<number, Notice>> = {
   400: "invalidModule",
   409: "runnerBusy",
   413: "requestTooLarge",
+  429: "dailyLimit",
 };
 
 function preferredLanguage(): Language {
@@ -453,8 +454,8 @@ function Workspace({ mode, language, sending, setSending, editorHeight, setEdito
       });
       if (!r.ok) {
         const error = (await r.json().catch(() => null))?.error;
-        const retry = error === "source_save_failed" || error === "runner_busy_source_saved";
-        if (error === "runner_busy_source_saved") setBuildHistoryVersion(version => version + 1);
+        const retry = r.status === 429 || error === "source_save_failed" || error === "runner_busy_source_saved";
+        if (r.status === 429 || error === "runner_busy_source_saved") setBuildHistoryVersion(version => version + 1);
         if (r.status >= 500 && !retry) throw Error();
         setDraft((d) => ({ ...d, jobId: "", retryId: retry ? id : "" }));
         const notice = ({

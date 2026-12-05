@@ -4,6 +4,8 @@
 
 เปิด [rustpy2wheel](https://py-2-wheel-production.up.railway.app/) แล้วเข้าสู่ระบบด้วย GitHub เพื่อส่ง Build หรือเปิดประวัติของบัญชี ตั้ง `PY2WHEEL_PUBLIC_HOST` เป็น Railway domain ที่ชี้ไปพอร์ต 8766 โหมด HTTPS ต้องตั้งค่า Supabase Auth และ GitHub ให้ครบจึงจะเริ่มบริการได้
 
+บัญชีทั่วไปส่งงานเข้าคิวได้วันละ 5 ครั้ง เริ่มวันใหม่ตอนเที่ยงคืนเวลาไทย งานที่ Build ไม่ผ่านหลังเข้าคิวจะนับด้วย บัญชี GitHub เจ้าของ `thestreets1412` ใช้ได้ไม่จำกัด
+
 ### เปิดบัญชี Supabase Auth
 
 1. เปิด GitHub ใน Supabase Auth และตั้ง GitHub OAuth App ให้ callback กลับไปที่ `https://<project-ref>.supabase.co/auth/v1/callback`

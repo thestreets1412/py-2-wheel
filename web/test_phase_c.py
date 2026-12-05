@@ -172,6 +172,8 @@ def test_source_saved_before_build_with_safe_retries(site, monkeypatch):
     monkeypatch.setattr(supabase_account.SupabaseAccount, "tokens", lambda *_args, **_kwargs:
                         (owner, "Tester", "user-token", "refresh-token", time.time() + 3600))
     rows = {}
+    reserve = Mock(return_value=True)
+    monkeypatch.setattr(supabase_account.SupabaseAccount, "reserve_build", reserve)
     disconnect_after_insert = True
 
     def response(status, value):
@@ -246,6 +248,11 @@ def test_source_saved_before_build_with_safe_retries(site, monkeypatch):
     store.compile(accepted.json, first["source"])
     assert client.get("/api/jobs/" + first["id"]).json["status"] == "failed"
     assert len(rows) == 2
+    assert reserve.call_count == 1
+    reserve.return_value = False
+    assert send(second).status_code == 429
+    assert pool.submit.call_count == 1
+    reserve.return_value = True
     assert send(second).status_code == 202
     assert pool.submit.call_count == 2 and len(rows) == 2
 

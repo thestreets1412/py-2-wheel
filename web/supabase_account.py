@@ -63,6 +63,16 @@ class SupabaseAccount:
             raise ValueError("Incomplete Supabase session")
         return account, str(label), access, refresh, time.time() + expires
 
+    def reserve_build(self, access_token, submission_id):
+        response = requests.post(f"{self.url}/rest/v1/rpc/reserve_daily_build",
+                                 headers={"apikey": self.key, "Authorization": f"Bearer {access_token}"},
+                                 json={"submission": str(UUID(submission_id))}, timeout=8, allow_redirects=False)
+        response.raise_for_status()
+        allowed = response.json()
+        if response.status_code != 200 or type(allowed) is not bool:
+            raise ValueError("Invalid quota response")
+        return allowed
+
     def logout(self, access_token):
         response = requests.post(f"{self.url}/auth/v1/logout", params={"scope": "local"},
                                  headers={"apikey": self.key, "Authorization": f"Bearer {access_token}"},

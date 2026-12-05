@@ -279,9 +279,17 @@ def create_app(store, port, public_host=None):
         data = draft()
         if supabase and (error := save_source(data)):
             return error
+        def reserve():
+            try:
+                allowed = supabase.reserve_build(g.supabase_access_token, data["id"])
+            except (RequestException, ValueError):
+                abort(503)
+            if not allowed:
+                abort(429)
+
         try:
             return jsonify(store.submit(data["id"], g.owner, data["module"], data["source"], data["language"],
-                                        data["librarySet"])), 202
+                                        data["librarySet"], reserve if supabase else None)), 202
         except RunnerBusy:
             if supabase:
                 return jsonify(error="runner_busy_source_saved"), 409
