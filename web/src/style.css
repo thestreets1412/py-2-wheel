@@ -324,6 +324,25 @@ h1 em {
 .source-head {
   margin-bottom: 12px;
 }
+.library-controls,
+.library-controls label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.library-controls {
+  margin-bottom: 12px;
+}
+.library-controls select {
+  font: inherit;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--control-edge);
+  border-radius: 5px;
+  padding: 6px 8px;
+  max-width: 100%;
+}
 h2 {
   margin: 0;
   font-size: 21px;
@@ -667,6 +686,46 @@ aside p {
 }
 .history ul {
   padding-left: 18px;
+}
+.history-sign-in {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--field);
+}
+.history-sign-in p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+.history .history-sign-in-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: var(--selected);
+  color: var(--on-selected);
+  text-align: start;
+  text-decoration: none;
+  font-size: 14px;
+  font-weight: 700;
+}
+.history-sign-in-action:hover:not(:disabled) {
+  border-color: var(--on-selected);
+}
+.history .history-sign-in-action:disabled {
+  border-color: var(--edge);
+  background: var(--soft);
+  color: var(--muted);
+  opacity: 1;
+  cursor: default;
 }
 .loop-example {
   color: var(--editor-text);

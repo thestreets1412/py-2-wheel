@@ -7,11 +7,13 @@ import sqlite3
 import subprocess
 import time
 from contextlib import contextmanager
+from functools import partial
 from importlib.metadata import version
 from tempfile import TemporaryDirectory
 from pathlib import Path
 
 from py2wheel.build.wheel import CROSS_IMAGE, build
+from py2wheel.build.library_sets import CORE_LIBRARY_SET, library_set
 from py2wheel.build.rust import build_rust
 from py2wheel.benchmark import sample
 from py2wheel.compiler import analyze
@@ -19,6 +21,14 @@ from py2wheel.config import MATURIN_VERSION, PYO3_VERSION
 from py2wheel.diagnostics import CompileError
 
 DAY = 86400
+
+
+class RunnerBusy(RuntimeError):
+    """The build runner already has active work."""
+
+
+class JobConflict(RuntimeError):
+    """The submission ID cannot be used for this build request."""
 
 
 def usage_example(module, name):
@@ -61,6 +71,9 @@ class Workspace:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, account TEXT, label TEXT, expires REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS supabase_sessions(
+                    sid TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+                    access_token TEXT NOT NULL, refresh_token TEXT NOT NULL, expires REAL NOT NULL);
                 CREATE TABLE IF NOT EXISTS jobs(
                     id TEXT PRIMARY KEY, owner TEXT NOT NULL, source TEXT, source_until REAL NOT NULL,
                     expires REAL NOT NULL, data TEXT NOT NULL, artifact BLOB);
@@ -81,6 +94,7 @@ class Workspace:
         conn.row_factory = sqlite3.Row
         try:
             conn.execute("PRAGMA secure_delete=ON")
+            conn.execute("PRAGMA foreign_keys=ON")
             with conn:
                 yield conn
         finally:
@@ -93,22 +107,25 @@ class Workspace:
             db.execute("UPDATE jobs SET source=NULL WHERE source_until<=? AND source IS NOT NULL", (now,))
             db.execute("DELETE FROM sessions WHERE expires<=?", (now,))
 
-    def submit(self, key, owner, name, source, language="python"):
+    def submit(self, key, owner, name, source, language="python", library_set_id=CORE_LIBRARY_SET):
+        library_set(library_set_id, language)
         now = time.time()
         job = dict(id=key, module=name, language=language, status="queued", expires=now + DAY,
-                   target=self.target, versions=self.versions)
+                   target=self.target, versions=self.versions, librarySet=library_set_id)
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             old = db.execute("SELECT owner,data,source FROM jobs WHERE id=?", (key,)).fetchone()
             if old:
                 previous = json.loads(old["data"])
                 previous.setdefault("language", "python")
+                previous.setdefault("librarySet", CORE_LIBRARY_SET)
                 if (old["owner"] == owner and old["source"] == source and previous["module"] == name
-                        and previous["language"] == language and previous["expires"] > now):
+                        and previous["language"] == language and previous["librarySet"] == library_set_id
+                        and previous["expires"] > now):
                     return previous
-                raise RuntimeError("Job ID unavailable")
+                raise JobConflict("Job ID unavailable")
             if db.execute("SELECT 1 FROM jobs WHERE json_extract(data,'$.status') IN ('queued','checking','building')").fetchone():
-                raise RuntimeError("Runner busy")
+                raise RunnerBusy("Runner busy")
             db.execute("INSERT INTO jobs VALUES (?,?,?,?,?,?,NULL)", (key, owner, source, now + DAY, now + DAY, json.dumps(job)))
         try:
             self.pool.submit(self.compile, job.copy(), source)
@@ -128,7 +145,8 @@ class Workspace:
             self.update(job, status="checking")
             name = job["module"]
             if job.get("language", "python") == "rust":
-                builder, build_input, usage = build_rust, source, f"import {name} as native"
+                builder = partial(build_rust, library_set_id=job.get("librarySet", CORE_LIBRARY_SET))
+                build_input, usage = source, f"import {name} as native"
             else:
                 module = analyze(source, "source.py")
                 builder, build_input, usage = build, module, usage_example(module, name)

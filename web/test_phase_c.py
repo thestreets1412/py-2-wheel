@@ -81,6 +81,250 @@ def sign_in(client, provider, monkeypatch, subject):
         assert client.get("/api/account").json["user"]
 
 
+def test_supabase_account_pkce_refresh_and_switch(site, monkeypatch):
+    from supabase_account import SupabaseAccount
+
+    store, _, _ = site
+    monkeypatch.setenv("SUPABASE_URL", "https://project.supabase.co")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test")
+    monkeypatch.setenv("SUPABASE_AUTH_PROVIDERS", "github")
+    subjects = [str(uuid4()), str(uuid4())]
+    exchanges = []
+    logout = Mock()
+    monkeypatch.setattr(SupabaseAccount, "logout", logout)
+
+    def exchange(_self, grant, **data):
+        exchanges.append((grant, data))
+        index = int(data["auth_code"]) if grant == "pkce" else 0
+        if grant == "refresh_token":
+            assert data["refresh_token"] == "refresh-0"
+        return subjects[index], f"Account {index}", "access", f"refresh-{index}", time.time() + 3600
+
+    monkeypatch.setattr(SupabaseAccount, "tokens", exchange)
+    app = server.create_app(store, 8766)
+    app.config.update(TESTING=True, SERVER_NAME="localhost:8766")
+    client = app.test_client()
+
+    def login(index):
+        start = client.get("/auth/github")
+        params = parse_qs(urlsplit(start.location).query)
+        assert params["redirect_to"] == [BASE + "/auth/github/callback"]
+        assert params["code_challenge_method"] == ["s256"]
+        done = client.get(f"/auth/github/callback?code={index}")
+        assert done.location == "/"
+        verifier = exchanges[-1][1]["code_verifier"]
+        digest = hashlib.sha256(verifier.encode()).digest()
+        assert params["code_challenge"] == [base64.urlsafe_b64encode(digest).decode().rstrip("=")]
+        return client.get("/api/account").json
+
+    assert client.get("/auth/google").status_code == 404
+    assert client.get("/auth/github/callback?code=0").location == "/?login=failed"
+    assert exchanges == []
+    a = login(0)
+    assert a["user"] == "Account 0"
+    headers = {"X-Py2wheel-Draft-Scope": a["draftScope"]}
+    with store.db() as db:
+        assert db.execute("SELECT account FROM sessions WHERE account IS NOT NULL").fetchone()[0] == subjects[0]
+        db.execute("UPDATE supabase_sessions SET expires=0")
+    assert client.get("/api/account").json == a
+    assert exchanges[-1][0] == "refresh_token"
+    assert client.post("/api/logout", json={}, headers={**headers, "Origin": "https://wrong.test"}).status_code == 403
+    assert client.post("/api/logout", json={}, headers=headers).status_code == 200
+    logout.assert_called_once()
+    with store.db() as db:
+        assert db.execute("SELECT count(*) FROM supabase_sessions").fetchone()[0] == 0
+    b = login(1)
+    assert b["user"] == "Account 1"
+    assert b["draftScope"] != a["draftScope"]
+    stale = client.post("/api/jobs", json=body(), headers=headers)
+    assert stale.status_code == 409 and stale.json["error"] == "session_changed"
+
+
+def test_supabase_callback_uses_trusted_railway_https(site, monkeypatch):
+    store, _, _ = site
+    monkeypatch.setenv("SUPABASE_URL", "https://project.supabase.co")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test")
+    monkeypatch.delenv("SUPABASE_AUTH_PROVIDERS", raising=False)
+    host = "app.up.railway.app"
+    app = server.create_app(store, 8766, host)
+    client = app.test_client()
+    base = "https://" + host
+    headers = {"X-Forwarded-Proto": "https"}
+    account = client.get("/api/account", base_url=base, headers=headers)
+    assert account.status_code == 200 and account.json["user"] is None
+    denied = client.post("/api/jobs", base_url=base, json=body(),
+                         headers={**headers, "X-Py2wheel-Draft-Scope": account.json["draftScope"]})
+    assert denied.status_code == 401 and denied.json["error"] == "sign_in_required"
+    response = client.get("/auth/github", base_url=base, headers=headers)
+    assert parse_qs(urlsplit(response.location).query)["redirect_to"] == [base + "/auth/github/callback"]
+    assert "Secure" in response.headers["Set-Cookie"]
+
+
+def test_source_saved_before_build_with_safe_retries(site, monkeypatch):
+    from requests import ConnectionError
+    import supabase_account
+
+    store, _, pool = site
+    monkeypatch.setenv("SUPABASE_URL", "https://project.supabase.co")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test")
+    monkeypatch.delenv("SUPABASE_AUTH_PROVIDERS", raising=False)
+    owner = str(uuid4())
+    monkeypatch.setattr(supabase_account.SupabaseAccount, "tokens", lambda *_args, **_kwargs:
+                        (owner, "Tester", "user-token", "refresh-token", time.time() + 3600))
+    rows = {}
+    disconnect_after_insert = True
+
+    def response(status, value):
+        result = Response()
+        result.status_code = status
+        result._content = json.dumps(value).encode()
+        return result
+
+    def post(url, *, headers, json, **kwargs):
+        nonlocal disconnect_after_insert
+        assert url == "https://project.supabase.co/rest/v1/source_revisions"
+        assert headers == {"apikey": "sb_publishable_test", "Authorization": "Bearer user-token"}
+        assert json["owner_id"] == owner
+        key = json["submission_id"]
+        if key in rows:
+            return response(409, {"code": "23505"})
+        rows[key] = json
+        if disconnect_after_insert:
+            disconnect_after_insert = False
+            raise ConnectionError()
+        return response(201, None)
+
+    def get(url, *, headers, params, **kwargs):
+        assert url.endswith("/rest/v1/source_revisions")
+        assert headers["Authorization"] == "Bearer user-token"
+        assert params["owner_id"] == f"eq.{owner}"
+        row = rows[params["submission_id"].removeprefix("eq.")]
+        return response(200, [{field: row[field] for field in params["select"].split(",")}])
+
+    monkeypatch.setattr(supabase_account.requests, "request", lambda method, url, **kwargs:
+                        {"GET": get, "POST": post}[method](url, **kwargs))
+    app = server.create_app(store, 8766)
+    app.config.update(TESTING=True, SERVER_NAME="localhost:8766")
+    client = app.test_client()
+
+    def send(data):
+        scope = client.get("/api/account").json["draftScope"]
+        return client.post("/api/jobs", json=data, headers={"X-Py2wheel-Draft-Scope": scope})
+
+    first = dict(body(), modelName="ตรวจตำหนิ รุ่น 2", source="def broken(")
+    assert send(first).status_code == 401
+    assert not rows
+    client.get("/auth/github")
+    assert client.get("/auth/github/callback?code=test").location == "/"
+    assert send(dict(first, module="bad module")).status_code == 400
+    collision = send(dict(first, module="numpy", language="rust", librarySet="numpy-v1"))
+    assert collision.status_code == 400 and collision.json["error"] == "module_dependency_conflict"
+    assert not rows
+    assert send(first).json["error"] == "source_save_failed"
+    assert len(rows) == 1 and pool.submit.call_count == 0
+    accepted = send(first)
+    assert accepted.status_code == 202
+    assert send(first).status_code == 202
+    assert send(dict(first, modelName="Changed")).json["error"] == "source_conflict"
+    assert len(rows) == 1 and pool.submit.call_count == 1
+
+    second = dict(body(), language="rust", source="fn example() -> i32 { 1 }", modelName=" ")
+    assert send(dict(first, librarySet="rayon-v1")).status_code == 400
+    assert send(dict(first, librarySet="numpy-v1")).status_code == 400
+    assert send(dict(first, librarySet="csv-v1")).status_code == 400
+    assert send(dict(second, librarySet=["rayon-v1"])).status_code == 400
+    assert send(second).json["error"] == "runner_busy_source_saved"
+    assert len(rows) == 2 and pool.submit.call_count == 1
+    saved_first, saved_second = rows.values()
+    assert saved_first["model_name"] == first["modelName"]
+    assert saved_first["source_code"] == first["source"]
+    assert saved_second["model_name"] == second["module"]
+    assert saved_second["language"] == "rust"
+    assert saved_second["library_set"] == "core-v1"
+    assert send(dict(second, librarySet="rayon-v1")).json["error"] == "source_conflict"
+
+    store.compile(accepted.json, first["source"])
+    assert client.get("/api/jobs/" + first["id"]).json["status"] == "failed"
+    assert len(rows) == 2
+    assert send(second).status_code == 202
+    assert pool.submit.call_count == 2 and len(rows) == 2
+
+
+@pytest.mark.parametrize("library_set", ["rayon-v1", "numpy-v1", "csv-v1"])
+def test_supabase_history_lists_metadata_and_isolates_reads_and_deletes(site, monkeypatch, library_set):
+    import supabase_account
+
+    store, _, pool = site
+    monkeypatch.setenv("SUPABASE_URL", "https://project.supabase.co")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test")
+    monkeypatch.delenv("SUPABASE_AUTH_PROVIDERS", raising=False)
+    owners = {"a": str(uuid4()), "b": str(uuid4())}
+    monkeypatch.setattr(supabase_account.SupabaseAccount, "tokens", lambda _, grant, auth_code, **kwargs:
+                        (owners[auth_code], auth_code, auth_code, "refresh", time.time() + 3600))
+    rows = {}
+
+    def request(method, url, *, headers, params=None, **kwargs):
+        assert url.endswith("/rest/v1/source_revisions")
+        owner = owners[headers["Authorization"].split(" ")[1]]
+        result = Response()
+        result.status_code, data = 200, []
+        if method == "POST":
+            revision = kwargs["json"]
+            assert revision["owner_id"] == owner
+            rows[owner, revision["submission_id"]] = {**revision, "created_at": "2026-12-04T05:30:00Z"}
+            result.status_code = 201
+        else:
+            assert params["owner_id"] == f"eq.{owner}"
+            if "submission_id" in params:
+                key = (owner, params["submission_id"].removeprefix("eq."))
+                row = rows.pop(key, None) if method == "DELETE" else rows.get(key)
+                if method == "DELETE":
+                    assert headers["Prefer"] == "return=representation"
+                matching = [row] if row else []
+            else:
+                assert params["order"] == "created_at.desc,submission_id.desc"
+                assert "source_code" not in params["select"]
+                assert params["offset"] == 0 and params["limit"] == 50
+                matching = [row for row in rows.values() if row["owner_id"] == owner
+                            and ("language" not in params or f"eq.{row['language']}" == params["language"])]
+            data = [{field: row[field] for field in params["select"].split(",")} for row in matching]
+        result._content = json.dumps(data).encode()
+        return result
+
+    monkeypatch.setattr(supabase_account.requests, "request", request)
+    app = server.create_app(store, 8766)
+    app.config.update(TESTING=True, SERVER_NAME="localhost:8766")
+
+    def login(code):
+        client = app.test_client()
+        assert client.get("/api/history").status_code == 401
+        client.get("/auth/github")
+        assert client.get(f"/auth/github/callback?code={code}").location == "/"
+        return client, {"X-Py2wheel-Draft-Scope": client.get("/api/account").json["draftScope"]}
+
+    a, a_headers = login("a")
+    b, b_headers = login("b")
+    source = "fn answer() -> i32 { 42 }\n"
+    revision = dict(body(), modelName="โมเดลตัวอย่าง", language="rust", source=source, librarySet=library_set)
+    assert a.post("/api/history", json=revision, headers=a_headers).status_code == 201
+    assert pool.submit.call_count == 0
+    assert a.get("/api/history?language=python").json == []
+    listing = "/api/history?language=rust"
+    assert a.get(listing).json == [dict(id=revision["id"], name="math_native", modelName="โมเดลตัวอย่าง",
+                                       language="rust", librarySet=library_set, createdAt="2026-12-04T05:30:00Z")]
+    second_session, _ = login("a")
+    assert second_session.get("/api/history?language=all").json == a.get(listing).json
+    assert b.get("/api/history?language=all").json == []
+    path = "/api/history/" + revision["id"]
+    assert a.get(path).json == dict(file="math_native.rs", name="math_native", modelName="โมเดลตัวอย่าง",
+                                    source=source, language="rust", librarySet=library_set)
+    assert b.get(listing).json == []
+    assert b.get(path).status_code == 404
+    assert b.delete(path, json={}, headers=b_headers).status_code == 404
+    assert a.delete(path, json={}, headers=a_headers).json == {"ok": True}
+    assert a.get(path).status_code == 404
+
+
 def test_private_build_history_restart_and_expiry(site, tmp_path, monkeypatch):
     store, app, pool = site
     a, b = app.test_client(), app.test_client()
@@ -169,8 +413,9 @@ def test_source_language_and_legacy_rows(site, monkeypatch):
     assert job["language"] == "python"
     job_url = "/api/jobs/" + job["id"]
     with store.db() as db:
-        db.execute("UPDATE jobs SET data=json_remove(data,'$.language') WHERE id=?", (job["id"],))
+        db.execute("UPDATE jobs SET data=json_remove(data,'$.language','$.librarySet') WHERE id=?", (job["id"],))
     assert client.get(job_url).json["language"] == "python"
+    assert client.get(job_url).json["librarySet"] == "core-v1"
     assert client.post("/api/jobs", json=dict(same, language="python")).json["id"] == job["id"]
     assert client.post("/api/jobs", json=dict(same, language="rust")).status_code == 409
     assert pool.submit.call_count == 1
@@ -178,6 +423,8 @@ def test_source_language_and_legacy_rows(site, monkeypatch):
     rust = dict(body(), language="rust", file="source.rs")
     submitted = client.post("/api/jobs", json=rust)
     assert submitted.status_code == 202 and submitted.json["language"] == "rust"
+    conflict = client.post("/api/jobs", json=dict(rust, librarySet="rayon-v1"))
+    assert conflict.status_code == 409 and conflict.json["error"] == "source_conflict"
 
     sign_in(client, "github", monkeypatch, "123")
     revision = dict(body(), jobId=rust["id"])
@@ -186,8 +433,9 @@ def test_source_language_and_legacy_rows(site, monkeypatch):
     assert "status" not in client.get(url).json["metadata"]
     assert client.post("/api/history", json=dict(revision, language="rust")).status_code == 409
     with store.db() as db:
-        db.execute("UPDATE revisions SET metadata=json_remove(metadata,'$.language')")
+        db.execute("UPDATE revisions SET metadata=json_remove(metadata,'$.language','$.librarySet')")
     assert client.get(url).json["language"] == "python"
+    assert client.get(url).json["librarySet"] == "core-v1"
     assert client.get("/api/history").json[0]["language"] == "python"
     revision = dict(rust, id=uuid4().hex, jobId=rust["id"])
     assert client.post("/api/history", json=revision).status_code == 201

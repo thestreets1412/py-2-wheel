@@ -16,4 +16,5 @@
 !web/*.ts
 !web/server.py
 !web/workspace.py
+!web/supabase_account.py
 **/__pycache__/

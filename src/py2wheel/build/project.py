@@ -1,13 +1,17 @@
+import json
 from pathlib import Path
 
 from ..backend.rust import generate
-from ..config import MATURIN_VERSION, PYO3_VERSION, WHEEL_PYTHON_MIN, module_name
+from ..config import MATURIN_VERSION, WHEEL_PYTHON_MIN, module_name
 from ..ir.nodes import Module, Signature
 from ..ir.types import Type
+from .library_sets import CORE_LIBRARY_SET, check_runtime_name, library_set
 
 
-def manifest(name: str) -> str:
+def manifest(name: str, library_set_id: str = CORE_LIBRARY_SET) -> str:
     module_name(name)
+    check_runtime_name(name, library_set_id)
+    dependencies = "\n".join(library_set(library_set_id).cargo_dependencies)
     return f"""[package]
 name = "py2wheel-generated"
 version = "0.1.0"
@@ -19,18 +23,22 @@ name = "{name}"
 crate-type = ["cdylib"]
 
 [dependencies]
-pyo3 = {{ version = "={PYO3_VERSION}", features = ["extension-module", "abi3-py{WHEEL_PYTHON_MIN.replace(".", "")}"] }}
+{dependencies}
 
 [workspace]
 """
 
 
-def write_crate(root: Path, name: str, code: str) -> None:
-    cargo_manifest = manifest(name)
+def write_crate(root: Path, name: str, code: str, library_set_id: str = CORE_LIBRARY_SET) -> None:
+    selected = library_set(library_set_id)
+    cargo_manifest = manifest(name, library_set_id)
     (root / "src").mkdir()
     (root / "src/lib.rs").write_text(code, encoding="utf8", newline="\n")
     (root / "Cargo.toml").write_text(cargo_manifest, encoding="utf8")
-    (root / "Cargo.lock").write_bytes(Path(__file__).with_name("Cargo.lock").read_bytes())
+    (root / "Cargo.lock").write_bytes(Path(__file__).with_name(selected.lockfile).read_bytes())
+    python_dependencies = ""
+    if selected.python_dependencies:
+        python_dependencies = f"dependencies = {json.dumps(selected.python_dependencies)}\n"
     (root / "pyproject.toml").write_text(f"""[build-system]
 requires = ["maturin=={MATURIN_VERSION}"]
 build-backend = "maturin"
@@ -39,7 +47,7 @@ build-backend = "maturin"
 name = "{name}"
 version = "0.1.0"
 requires-python = ">={WHEEL_PYTHON_MIN}"
-
+{python_dependencies}
 [tool.maturin]
 bindings = "pyo3"
 """, encoding="utf8")

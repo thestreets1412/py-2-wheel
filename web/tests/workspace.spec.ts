@@ -7,6 +7,26 @@ test.beforeEach(async ({ page }) => {
   }));
 });
 
+test("GitHub is the only sign-in option and remains usable on a narrow screen", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.route("**/api/account", route => route.fulfill({
+    json: { user: null, providers: ["google", "github"], draftScope: "guest" },
+  }));
+  await page.goto("/#private-history");
+  const history = page.getByRole("region", { name: "Private history" });
+  const signIn = history.getByRole("link", { name: "Sign in with GitHub" });
+  await expect(signIn).toHaveAttribute("href", "/auth/github");
+  await expect(signIn).toBeInViewport();
+  await expect(history.getByText(/google/i)).toHaveCount(0);
+  await signIn.focus();
+  await expect(signIn).toBeFocused();
+  await expect(signIn).toHaveCSS("outline-style", "solid");
+  expect((await signIn.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await page.getByRole("switch").click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await expect(signIn).toBeVisible();
+});
+
 for (const viewport of [{ width: 1280, height: 800 }, { width: 360, height: 640 }]) {
   test(`footer, navbar and language on both pages at ${viewport.width}px`, async ({ page }) => {
     await page.setViewportSize(viewport);
@@ -74,8 +94,297 @@ test("a draft remains restorable after viewing examples and switching modes", as
   await expect(page.getByRole("button", { name: "Restore draft" })).toHaveCount(0);
 });
 
+test("opening examples preserves a draft with just a custom model name or library set", async ({ page }) => {
+  await page.route("**/api/account", route => route.fulfill({
+    json: { user: "Tester", providers: ["github"], draftScope: "account-a" },
+  }));
+  await page.route("**/api/history?*", route => route.fulfill({ json: [] }));
+  await page.goto("/");
+  await page.getByRole("button", { name: /Rust.*Wheel/ }).click();
+  const model = page.getByRole("textbox", { name: "Model name" });
+  const libraries = page.getByRole("combobox", { name: "Library set" });
+  const restore = page.getByRole("button", { name: "Restore draft" });
+  await model.fill("QC model");
+  await page.getByRole("button", { name: "CSV example" }).click();
+  await page.getByRole("button", { name: "NumPy example" }).click();
+  await page.reload();
+  await restore.click();
+  await expect(model).toHaveValue("QC model");
+  await model.fill("");
+  await libraries.selectOption("csv-v1");
+  await page.getByRole("button", { name: "Rayon example" }).click();
+  await restore.click();
+  await expect(libraries).toHaveValue("csv-v1");
+});
+
+test("a draft survives reload in the same Supabase session and clears on account change", async ({ page }) => {
+  let draftScope = "account-a";
+  await page.route("**/api/account", route => route.fulfill({
+    json: { user: "Tester", providers: ["google"], draftScope },
+  }));
+  await page.route(/\/api\/history(?:\?.*)?$/, route => route.fulfill({ json: [] }));
+  await page.goto("/");
+  const source = "def private_draft() -> int:\n    return 42";
+  await page.locator("textarea").fill(source);
+  await page.reload();
+  await expect(page.locator("textarea")).toHaveValue(source);
+  draftScope = "account-b";
+  await page.reload();
+  await expect(page.locator("textarea")).not.toHaveValue(source);
+});
+
+test("Build retries reuse the submission ID and keep source and model name", async ({ page }) => {
+  await page.route("**/api/account", route => route.fulfill({
+    json: { user: "Tester", providers: ["google"], draftScope: "account-a" },
+  }));
+  await page.route(/\/api\/history(?:\?.*)?$/, route => route.fulfill({ json: [] }));
+  const submitted: { id: string; modelName: string; source: string }[] = [];
+  await page.route("**/api/jobs", async route => {
+    const data = route.request().postDataJSON();
+    submitted.push(data);
+    if (submitted.length === 1) return route.fulfill({ status: 503, json: { error: "source_save_failed" } });
+    if (submitted.length === 2) return route.fulfill({ status: 409, json: { error: "runner_busy_source_saved" } });
+    return route.fulfill({ status: 202, json: { id: data.id, status: "failed", error: "Build rejected" } });
+  });
+  await page.route("**/api/jobs/*", route => route.fulfill({
+    json: { status: "failed", error: "Build rejected" },
+  }));
+  await page.goto("/");
+  const source = "def answer() -> int:\n    return 42";
+  const modelName = "ตรวจตำหนิ รุ่น 2";
+  await page.locator("textarea").fill(source);
+  await page.getByRole("textbox", { name: "Model name" }).fill(modelName);
+  const build = page.getByRole("button", { name: "Build wheel →" });
+  await build.click();
+  await expect(page.getByRole("alert")).toContainText("Could not save the source");
+  await expect(page.locator("textarea")).toHaveValue(source);
+  await expect(page.getByRole("textbox", { name: "Model name" })).toHaveValue(modelName);
+  await page.reload();
+  await build.click();
+  await expect(page.getByRole("alert")).toContainText("Source saved");
+  await build.click();
+  await expect(page.getByRole("heading", { name: "Wheel build failed" })).toBeVisible();
+  await build.click();
+  await expect.poll(() => submitted.length).toBe(4);
+  expect(submitted.slice(0, 3)).toEqual(Array(3).fill(submitted[0]));
+  expect(submitted[0]).toMatchObject({ source, modelName });
+  expect(submitted[3].id).not.toBe(submitted[0].id);
+});
+
+test("Build and History explain a reserved NumPy name and a changed sign-in session", async ({ page }) => {
+  await page.route("**/api/account", route => route.fulfill({
+    json: { user: "Tester", providers: ["github"], draftScope: "account-a" },
+  }));
+  await page.route("**/api/history?*", route => route.fulfill({ json: [] }));
+  let error = "module_dependency_conflict";
+  for (const path of ["**/api/jobs", "**/api/history"]) {
+    await page.route(path, route => route.fulfill({
+      status: error === "session_changed" ? 409 : 400, json: { error },
+    }));
+  }
+  await page.goto("/");
+  await page.getByRole("button", { name: /Rust.*Wheel/ }).click();
+  await page.getByRole("button", { name: "NumPy example" }).click();
+  const name = page.getByRole("textbox", { name: "Module name" });
+  for (const [module, code, message] of [
+    ["numpy", "module_dependency_conflict", "Choose a different module name"],
+    ["my_arrays", "session_changed", "Your sign-in session changed"],
+  ]) {
+    error = code;
+    await name.fill(module);
+    await page.getByRole("button", { name: "Build wheel →" }).click();
+    await expect(page.locator(".workspace-panel").getByRole("alert")).toContainText(message);
+    await page.getByRole("button", { name: "Save new revision" }).click();
+    await expect(page.locator("#private-history").getByRole("alert")).toContainText(message);
+  }
+});
+
+test("history refreshes after Build and opens or deletes a source revision", async ({ page }) => {
+  const modelName = "ตรวจตำหนิ รุ่น 2";
+  const source = "def answer() -> int:\n    return 42";
+  const revision = { id: "revision", name: "inspection", modelName, language: "python", createdAt: "2026-12-04T05:30:00Z" };
+  let saved = false;
+  let opened = false;
+  await page.route("**/api/account", route => route.fulfill({
+    json: { user: "Tester", providers: ["google"], draftScope: "account-a" },
+  }));
+  await page.route(/\/api\/history\?/, route => route.fulfill({ json: saved ? [revision] : [] }));
+  await page.route("**/api/jobs", route => {
+    saved = true;
+    return route.fulfill({ status: 202, json: { status: "failed", error: "Build rejected" } });
+  });
+  await page.route("**/api/jobs/*", route => route.fulfill({ json: { status: "failed", error: "Build rejected" } }));
+  await page.route("**/api/history/revision", route => {
+    if (route.request().method() === "DELETE") {
+      saved = false;
+      return route.fulfill({ json: { ok: true } });
+    }
+    opened = true;
+    return route.fulfill({ json: { ...revision, source, file: "inspection.py" } });
+  });
+  await page.goto("/");
+  const history = page.getByRole("region", { name: "Private history" });
+  await expect(history.getByText("No saved revisions yet.")).toBeVisible();
+  await page.getByRole("button", { name: "Build wheel →" }).click();
+  const item = history.getByRole("listitem").filter({ hasText: modelName });
+  await expect(item).toContainText("Python");
+  expect(opened).toBe(false);
+  await item.getByRole("button", { name: "Open", exact: true }).click();
+  await expect(page.locator("textarea")).toHaveValue(source);
+  await expect(page.getByRole("textbox", { name: "Model name" })).toHaveValue(modelName);
+  await expect(page.getByRole("textbox", { name: "Module name" })).toHaveValue("inspection");
+  page.once("dialog", dialog => dialog.accept());
+  await item.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(history.getByText("No saved revisions yet.")).toBeVisible();
+});
+
+test("a fresh Python tab lists saved Rust sources and opens them in Rust mode", async ({ page }) => {
+  const revision = {
+    id: "rust_revision", name: "sum_native", modelName: "Saved Rust",
+    language: "rust", librarySet: "rayon-v1", createdAt: "2026-12-04T05:30:00Z",
+  };
+  const source = "#[pyfunction]\nfn answer() -> i64 { 42 }";
+  await page.route("**/api/account", route => route.fulfill({
+    json: { user: "Tester", providers: ["github"], draftScope: "account-a" },
+  }));
+  await page.route("**/api/history?*", route => route.fulfill({
+    json: new URL(route.request().url()).searchParams.get("language") === "all" ? [revision] : [],
+  }));
+  await page.route("**/api/history/rust_revision", route => route.fulfill({
+    json: { ...revision, file: "sum_native.rs", source },
+  }));
+  await page.route("**/api/jobs", route => route.fulfill({
+    status: 202, json: { status: "failed", error: "Test response" },
+  }));
+  await page.goto("/");
+  const python = page.getByRole("button", { name: /Python.*Wheel/ });
+  const rust = page.getByRole("button", { name: /Rust.*Wheel/ });
+  await expect(python).toHaveAttribute("aria-pressed", "true");
+  await page.locator("textarea").fill("# Python draft");
+  const history = page.getByRole("region", { name: "Private history" });
+  const item = history.getByRole("listitem").filter({ hasText: revision.modelName });
+  await expect(item).toContainText("· Rust");
+  await item.getByRole("button", { name: "Open", exact: true }).click();
+  await expect(rust).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("combobox", { name: "Library set" })).toHaveValue("rayon-v1");
+  await expect(page.locator("textarea")).toHaveValue(source);
+  await expect(page.getByRole("textbox", { name: "Module name" })).toHaveValue(revision.name);
+  await expect(page.getByRole("textbox", { name: "Model name" })).toHaveValue(revision.modelName);
+  await page.reload();
+  await expect(page.locator("textarea")).toHaveValue(source);
+  const buildRequest = page.waitForRequest(request => request.url().endsWith("/api/jobs"));
+  await page.getByRole("button", { name: "Build wheel →" }).click();
+  expect((await buildRequest).postDataJSON()).toMatchObject({
+    language: "rust", librarySet: "rayon-v1", source, module: revision.name,
+  });
+  await python.click();
+  await expect(page.locator("textarea")).toHaveValue("# Python draft");
+});
+
+test("the Rust editor loads the Rayon example and explains a build with the Core set", async ({ page }) => {
+  await page.route("**/api/account", route => route.fulfill({
+    json: { user: "Tester", providers: ["github"], draftScope: "account-a" },
+  }));
+  await page.route("**/api/history?*", route => route.fulfill({ json: [] }));
+  const submissions: { id: string; librarySet: string; source: string }[] = [];
+  await page.route("**/api/jobs", route => {
+    const request = route.request().postDataJSON();
+    submissions.push(request);
+    return route.fulfill({
+      status: 202,
+      json: request.librarySet !== "rayon-v1"
+        ? { id: request.id, status: "failed", error: "cannot find module or crate `rayon` in this scope" }
+        : { id: request.id, status: "ready", filename: "rayon_count_lines-0.1.0-cp310-abi3-win_amd64.whl" },
+    });
+  });
+  await page.goto("/");
+  const libraries = page.getByRole("combobox", { name: "Library set" });
+  await expect(libraries).toHaveCount(0);
+  await page.getByRole("button", { name: /Rust.*Wheel/ }).click();
+  await expect(libraries).toHaveValue("core-v1");
+  await page.getByRole("button", { name: "Rayon example" }).click();
+  await expect(libraries).toHaveValue("rayon-v1");
+  await expect(page.locator("textarea")).toHaveValue(/text\.par_lines\(\)/);
+  const build = page.getByRole("button", { name: "Build wheel →" });
+  await libraries.selectOption("core-v1");
+  await build.click();
+  await expect(page.getByText("This source uses Rayon.", { exact: false })).toBeVisible();
+  await libraries.selectOption("csv-v1");
+  await build.click();
+  await expect(page.getByText("This source uses Rayon.", { exact: false })).toBeVisible();
+  await libraries.selectOption("rayon-v1");
+  await build.click();
+  await expect(page.getByRole("link", { name: /rayon_count_lines.*\.whl/ })).toBeVisible();
+  expect(submissions.map(request => request.librarySet)).toEqual(["core-v1", "csv-v1", "rayon-v1"]);
+  expect(submissions[0].id).not.toBe(submissions[1].id);
+  expect(submissions[0].source).toBe(submissions[1].source);
+});
+
+test("the NumPy example builds with its library set and shows the offline pip commands", async ({ page }) => {
+  await page.route("**/api/account", route => route.fulfill({
+    json: { user: "Tester", providers: ["github"], draftScope: "account-a" },
+  }));
+  await page.route("**/api/history?*", route => route.fulfill({ json: [] }));
+  const filename = "numpy_array_sum-0.1.0-cp310-abi3-win_amd64.whl";
+  await page.route("**/api/jobs", route => {
+    const request = route.request().postDataJSON();
+    expect(request).toMatchObject({ module: "numpy_array_sum", language: "rust", librarySet: "numpy-v1" });
+    return route.fulfill({
+      status: 202, json: { id: request.id, module: request.module, librarySet: "numpy-v1", status: "ready", filename },
+    });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: /Rust.*Wheel/ }).click();
+  await page.getByRole("button", { name: "NumPy example" }).click();
+  await expect(page.getByRole("combobox", { name: "Library set" })).toHaveValue("numpy-v1");
+  await expect(page.locator("textarea")).toHaveValue(/PyReadonlyArray1/);
+  await page.getByRole("button", { name: "Build wheel →" }).click();
+  await expect(page.getByText("Install offline", { exact: true })).toBeVisible();
+  await expect(page.getByText(`py -3.14 -m pip download --only-binary=:all: --dest wheelhouse "./${filename}"`)).toBeVisible();
+  await expect(page.getByText(`py -3.14 -m pip install --force-reinstall --no-index --find-links=wheelhouse "./wheelhouse/${filename}"`)).toBeVisible();
+});
+
+test("the CSV example builds and can be rebuilt from its saved revision", async ({ page }) => {
+  const filename = "csv_category_totals-0.1.0-cp310-abi3-win_amd64.whl";
+  const modelName = "Category totals";
+  let revision: { id: string; name: string; modelName: string; source: string; file: string;
+    language: string; librarySet: string; createdAt: string } | undefined;
+  await page.route("**/api/account", route => route.fulfill({
+    json: { user: "Tester", providers: ["github"], draftScope: "account-a" },
+  }));
+  await page.route("**/api/history?*", route => route.fulfill({ json: revision ? [revision] : [] }));
+  await page.route("**/api/history/*", route => route.fulfill({ json: revision }));
+  await page.route("**/api/jobs", route => {
+    const request = route.request().postDataJSON();
+    expect(request).toMatchObject({ module: "csv_category_totals", language: "rust", librarySet: "csv-v1" });
+    revision = { ...request, name: request.module, file: "csv_category_totals.rs", createdAt: "2026-12-05T05:30:00Z" };
+    return route.fulfill({
+      status: 202, json: { id: request.id, module: request.module, librarySet: "csv-v1", status: "ready", filename },
+    });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: /Rust.*Wheel/ }).click();
+  await page.getByRole("button", { name: "CSV example" }).click();
+  const libraries = page.getByRole("combobox", { name: "Library set" });
+  await expect(libraries).toHaveValue("csv-v1");
+  await expect(page.locator("textarea")).toHaveValue(/totals_by_category/);
+  await page.getByRole("textbox", { name: "Model name" }).fill(modelName);
+  const build = page.getByRole("button", { name: "Build wheel →" });
+  await build.click();
+  await expect(page.getByRole("link", { name: /csv_category_totals.*\.whl/ })).toBeVisible();
+  const item = page.getByRole("listitem").filter({ hasText: modelName });
+  await expect(item).toContainText("· CSV");
+  await libraries.selectOption("core-v1");
+  await item.getByRole("button", { name: "Open", exact: true }).click();
+  await expect(libraries).toHaveValue("csv-v1");
+  const nextRequest = page.waitForRequest(request => request.url().endsWith("/api/jobs"));
+  await build.click();
+  expect((await nextRequest).postDataJSON()).toMatchObject({ librarySet: "csv-v1", modelName });
+});
+
 test("legacy drafts reopen and expired drafts discard the example backup", async ({ page }) => {
   await page.goto("/");
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("workspace"))).not.toBeNull();
   const source = "def legacy() -> int:\n    return 1";
   await page.evaluate(source => {
     sessionStorage.setItem("workspace", JSON.stringify({ source, until: Date.now() + 60000 }));
@@ -91,6 +400,18 @@ test("legacy drafts reopen and expired drafts discard the example backup", async
   await page.reload();
   await expect(page.locator("textarea")).toHaveValue(/^def count_defects/);
   await expect(page.getByRole("button", { name: "Restore draft" })).toHaveCount(0);
+  await page.getByRole("button", { name: /Rust.*Wheel/ }).click();
+  await page.getByRole("button", { name: "CSV example" }).click();
+  await page.evaluate(() => {
+    const key = "rustpy2wheel-rust-draft";
+    const saved = JSON.parse(sessionStorage.getItem(key)!);
+    saved.beforeSample = { source: "fn legacy() {}", file: "old.rs", name: "old" };
+    sessionStorage.setItem(key, JSON.stringify(saved));
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "Restore draft" }).click();
+  await expect(page.locator("textarea")).toHaveValue("fn legacy() {}");
+  await expect(page.getByRole("combobox", { name: "Library set" })).toHaveValue("core-v1");
 });
 
 test("line numbers and highlighting follow the caret to the bottom-right of long source", async ({ page }) => {

@@ -2,9 +2,54 @@
 
 ## เปิดเว็บผ่าน HTTPS บน Railway
 
-เปิด [rustpy2wheel](https://py-2-wheel-production.up.railway.app/) แล้วกรอกชื่อผู้ใช้ `wheel` กับรหัสที่ตั้งไว้สำหรับ deployment นี้ ผู้ดูแลอ่านรหัสได้จาก `%LOCALAPPDATA%\rustpy2wheel-railway-access.txt` บนเครื่องที่ใช้ตั้งค่า Railway
+เปิด [rustpy2wheel](https://py-2-wheel-production.up.railway.app/) แล้วเข้าสู่ระบบด้วย GitHub เพื่อส่ง Build หรือเปิดประวัติของบัญชี ตั้ง `PY2WHEEL_PUBLIC_HOST` เป็น Railway domain ที่ชี้ไปพอร์ต 8766 โหมด HTTPS ต้องตั้งค่า Supabase Auth และ GitHub ให้ครบจึงจะเริ่มบริการได้
 
-โหมดนี้ใช้ `PY2WHEEL_PUBLIC_HOST` เป็นชื่อโฮสต์และ `PY2WHEEL_ACCESS_HASH` เป็น SHA-256 ของรหัสแบบสุ่ม ตั้ง Railway domain ให้ชี้ไปพอร์ต 8766 เว็บตรวจรหัสก่อนให้เข้าถึงทั้งหน้าเว็บและ API ใช้สำหรับเจ้าของที่ส่งซอร์สที่เชื่อถือได้
+### เปิดบัญชี Supabase Auth
+
+1. เปิด GitHub ใน Supabase Auth และตั้ง GitHub OAuth App ให้ callback กลับไปที่ `https://<project-ref>.supabase.co/auth/v1/callback`
+2. ตั้ง Site URL เป็น `https://py-2-wheel-production.up.railway.app` และเพิ่ม redirect URL `https://py-2-wheel-production.up.railway.app/auth/github/callback`
+3. ตั้ง `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` และ `SUPABASE_AUTH_PROVIDERS=github` ใน Railway service
+4. หลัง deploy ให้ทดสอบเข้าเว็บ ล็อกอินบัญชี A แล้วออกจากระบบ จากนั้นล็อกอินบัญชี B และยืนยันว่าไม่เห็น draft หรือประวัติจากบัญชี A
+
+เมื่อเปิด Supabase Auth การส่ง Build และปุ่มบันทึกด้วยตนเองจะเก็บซอร์สในประวัติของบัญชี Supabase ชื่อไฟล์ที่เปิดจากประวัติใช้ชื่อโมดูลตามด้วย `.py` หรือ `.rs` ตามภาษา ก่อน redeploy ให้ตรวจจำนวนรายการใน SQLite อีกครั้ง หากมีรายการเดิม ให้จับคู่เจ้าของกับบัญชี Supabase ก่อนย้ายข้อมูล
+
+ถ้าล็อกอินได้แต่ทั้งประวัติและการบันทึกก่อน Build ล้มเหลว ให้ตรวจ Supabase Data API และ PostgREST logs หากพบ `PGRST002` ร่วมกับ `pg_pgrst_no_exposed_schemas` ให้ตรวจว่า Data API ใช้ schema `public` อยู่ โปรเจกต์ production ตั้งค่า `pgrst.db_schemas` ของ role `authenticator` ผ่าน SQL ให้ใช้ `public` ค่านี้มีผลเหนือการตั้ง Exposed schemas ในแดชบอร์ด หากจะย้ายกลับไปจัดการผ่านแดชบอร์ด ให้รีเซ็ตค่า SQL และเปิด schema `public` ตามคู่มือ Supabase [การตั้งค่า PostgREST schema cache](https://supabase.com/kb/troubleshooting/postgrest-error-pgrst002-could-not-query-the-database-for-the-schema-cache-c396e9)
+
+## ติดตั้ง wheel ชุด NumPy แบบออฟไลน์
+
+ใน Rust editor เลือก **อาร์เรย์ NumPy** หรือกด **ตัวอย่าง NumPy** แล้วสร้าง wheel ตามปกติ ตัวอย่างรับ `numpy.ndarray` หนึ่งมิติชนิด `float64` และใช้ได้กับ slice เช่น `a[::2]` ตัว wheel ประกาศ dependency ฝั่ง Python เป็น `numpy>=2.2.6,<3`
+
+บนเครื่อง Windows x64 ที่ออนไลน์ ให้เริ่มในโฟลเดอร์ใหม่ที่มีเฉพาะ wheel จาก Build นี้ เพื่อให้ `wheelhouse` ได้ไฟล์ล่าสุดแม้ชื่อและเวอร์ชันจะซ้ำ ใช้ CPython รุ่นเดียวกับเครื่องปลายทาง ตัวอย่างนี้ใช้ Python 3.10 หากปลายทางเป็น Python 3.14 ให้เปลี่ยน `-3.10` ในคำสั่งเป็น `-3.14` และแทนชื่อ wheel ด้วยชื่อไฟล์ที่ดาวน์โหลด
+
+~~~powershell
+py -3.10 -m pip download --only-binary=:all: --dest wheelhouse "./numpy_array_sum-0.1.0-cp310-abi3-win_amd64.whl"
+~~~
+
+คัดลอกโฟลเดอร์ `wheelhouse` ไปเครื่องออฟไลน์ จากโฟลเดอร์ที่มี `wheelhouse` รัน
+
+~~~powershell
+py -3.10 -m pip install --force-reinstall --no-index --find-links=wheelhouse "./wheelhouse/numpy_array_sum-0.1.0-cp310-abi3-win_amd64.whl"
+py -3.10 -c "import numpy as np; from numpy_array_sum import sum_array; print(sum_array(np.arange(6.0)[::2]))"
+~~~
+
+ตัวอย่างคืน `6.0` ไฟล์ extension ที่ลงท้าย `cp310-abi3-win_amd64.whl` ใช้ร่วมกันได้ระหว่างรุ่น CPython ที่รองรับ ส่วน NumPy ใน `wheelhouse` ต้องตรงกับรุ่น CPython และสถาปัตยกรรมของเครื่องปลายทาง [pip download](https://pip.pypa.io/en/stable/cli/pip_download/)
+
+## สรุปยอดจาก CSV ด้วย Rust
+
+ใน Rust editor กด **ตัวอย่าง CSV** เพื่อเลือกชุด `csv-v1` และโหลดฟังก์ชัน `totals_by_category` ฟังก์ชันรับข้อความ CSV ที่มีหัวตาราง `category,amount` แล้วคืน `dict[str, int]` เรียงตามชื่อกลุ่ม ยอดเป็นจำนวนเต็มแบบมีเครื่องหมาย เช่น สตางค์ และใช้ค่าติดลบสำหรับรายการคืนเงิน
+
+จากโฟลเดอร์ที่ดาวน์โหลด ให้รัน `python -m pip install --force-reinstall --no-index --no-deps "./csv_category_totals-0.1.0-cp310-abi3-win_amd64.whl"` เพื่อติดตั้ง Build นี้บนเครื่องออฟไลน์ แล้วเรียกกับ [CSV ตัวอย่าง](../rust2wheel/category_amounts.csv) ดังนี้
+
+~~~python
+from pathlib import Path
+from csv_category_totals import totals_by_category
+
+path = Path("category_amounts.csv")
+with path.open(encoding="utf-8-sig", newline="") as source:
+    print(totals_by_category(source.read()))
+~~~
+
+ผลคือ `{'Hardware, parts': 100, 'Support "Priority"': 75, 'ทีม\nทดสอบ': 42}` ตัวอย่างครอบคลุม comma, quote และ newline ภายในฟิลด์เดียว หัวตารางผิด จำนวนฟิลด์ผิด หรือยอดที่อ่านเป็นจำนวนเต็มไม่ได้จะได้ `ValueError` หากยอดรวมเกินขอบเขตจำนวนเต็ม signed 64-bit จะได้ `OverflowError` [Rust CSV Reader](https://docs.rs/csv/1.4.0/csv/struct.Reader.html)
 
 ## เปิดเว็บทดสอบส่วนตัวบน Railway
 

@@ -1,16 +1,81 @@
-# ส่งต่องาน rustpy2wheel · 3 ธันวาคม 2026
+# ส่งต่องาน rustpy2wheel · 5 ธันวาคม 2026
 
-**จุดเริ่ม session ถัดไป** ผู้ใช้ทดสอบบน PC บริษัทแล้ว เว็บใช้งานได้จริง แต่รูปแบบภาษาที่รองรับยังไม่ครอบคลุม Checkout เพิ่ม keyword arguments และค่า default, comprehension, set, bytes, exception handling และรายการนำเข้าจาก `math` ใน Phase 4 แล้ว ใช้ [ชุดวัดความครอบคลุม](language-coverage-baseline.md) เป็นฐานก่อนเริ่ม Phase 5 ซึ่งจะยืนยันผ่านเว็บและสภาพแวดล้อมของ PC บริษัทเมื่อผู้ใช้ขอให้เริ่ม
+**จุดเริ่ม session ถัดไป** Phase 5 เพิ่มชุด CSV ใน Rust editor แล้ว ก่อน deploy จาก workspace ต้องตรวจและใช้ migration ชุดไลบรารีบน Supabase production ตามลำดับ จากนั้นตรวจ Build และเปิดจาก History บน Railway สำหรับ Rayon, NumPy และ CSV ส่วนผลวัด Phase 3 อยู่ใน [รายงาน](rust-performance-phase3.md)
+
+## เตรียมปล่อยรุ่น GitHub sign-in
+
+- รุ่นใน workspace ถอดด่าน `wheel` บน HTTPS และตรวจการตั้งค่า Supabase GitHub ก่อนเริ่มเซิร์ฟเวอร์ ตรวจ Data API ของ production แล้วได้ HTTP 400 รหัส `42703` เนื่องจากยังขาด `source_revisions.library_set` ต้องใช้ migration สามไฟล์วันที่ `20261205` ตามลำดับก่อนปล่อย CLI ในเครื่องยังไม่มี Supabase management session
+
+## รีวิวหลัง Phase 5
+
+- ฐาน Git `1966adb` งานแก้รอบนี้อยู่ใน workspace ทดสอบในเครื่อง การตรวจ production และ deployment ยังเป็นสถานะเดิม
+- ชุด NumPy ตรวจชื่อโมดูล `numpy` ก่อนบันทึกซอร์สและเข้าคิว เพราะ wheel รุ่น `0.1.0` ที่ใช้ชื่อนี้ชนกับ dependency ของตัวเองและ pip ติดตั้งไม่ได้ คู่มือออฟไลน์ให้เตรียม wheel ในโฟลเดอร์ใหม่และใช้ `--force-reinstall` เมื่อชื่อและเวอร์ชันซ้ำกับ Build ก่อน [การตรวจชื่อ](../src/py2wheel/build/library_sets.py) · [คำสั่งติดตั้ง](../examples/cross_windows/README.md#ติดตั้ง-wheel-ชุด-numpy-แบบออฟไลน์)
+- Editor เก็บชื่อโมเดลและชุดไลบรารีที่ผู้ใช้เปลี่ยนไว้ก่อนเปิดตัวอย่าง และคืนชุดพื้นฐานให้ร่างสำรองเก่าที่ไม่มีฟิลด์ชุดไลบรารี เมื่อ compiler หา Rayon ในชุดอื่นไม่เจอ หน้าเว็บแนะนำชุดที่ต้องเลือก หากเซสชันเปลี่ยนระหว่างเปิดแท็บ Build และ History จะแจ้งให้เก็บร่างแล้วรีเฟรช [ชุดทดสอบหน้าเว็บ](../web/tests/workspace.spec.ts)
+
+- pytest ผ่านทั้ง 96 กรณี ครอบคลุม compiler, API และการสร้าง ดาวน์โหลด ติดตั้งออฟไลน์และเรียก wheel ทั้งสี่ชุดบน Windows x64 CPython 3.10.20 และ 3.14.6 ผลรอบสุดท้ายอยู่ที่ [pytest log](../build/review-phase5-pytest.log) และ [JUnit XML](../build/review-phase5-tests.xml) ในเครื่อง Playwright ผ่าน 19 กรณีบน Edge และแพ็กเกจ `py2wheel` ที่สร้างจริงมี Cargo.lock ตรงกับไฟล์ต้นฉบับของทั้งสี่ชุด
+- ทดสอบติดตั้ง wheel ชุด NumPy สอง Build ที่ชื่อไฟล์และเวอร์ชันเดียวกัน แต่ส่งออกคนละฟังก์ชัน หลังติดตั้งทับแบบออฟไลน์บน CPython ทั้งสองรุ่น เรียกฟังก์ชันได้เฉพาะของ Build ใหม่และ `pip check` ผ่านทั้งคู่
+
+## Phase 5 — สรุปยอดจาก CSV
+
+- ชุด `csv-v1` เพิ่ม crate `csv 1.4.0` พร้อม Cargo.lock สำหรับชุดนี้และใช้ PyO3 เหมือนชุดพื้นฐาน ไม่มี Python dependency เพิ่ม ตัวอย่าง `totals_by_category` รับข้อความหัวตาราง `category,amount` แล้วสรุปยอดจำนวนเต็มตามกลุ่ม พร้อมรองรับฟิลด์ที่มี comma, quote และ newline [ตัวอย่าง Rust](../examples/rust2wheel/csv_category_totals.rs) · [ข้อมูลตัวอย่าง](../examples/rust2wheel/category_amounts.csv) · [คู่มือ](../examples/cross_windows/README.md#สรุปยอดจาก-csv-ด้วย-rust)
+- หลัง migration ของ NumPy ให้ใช้ [migration เปิดชุด CSV](../supabase/migrations/20261205033504_allow_csv_library_set.sql) ก่อน deploy การตรวจ production ยังรอสิทธิ์ Supabase เพราะ MCP ต่ออายุ OAuth ไม่สำเร็จ
+- Playwright บน Edge ผ่าน 17 กรณี รวมเปิด History แล้ว Build ซ้ำด้วยชุด CSV ชุดทดสอบ API ผ่าน 10 กรณี และกรณี Build, ดาวน์โหลด, ตรวจ metadata, ติดตั้งออฟไลน์ และเรียก CSV บน CPython 3.10.20 กับ 3.14.6 ผ่าน ตัวอย่างให้ผลตรงกับ Python `csv.DictReader` และรายงานข้อผิดพลาดสำหรับหัวตารางผิด, ฟิลด์ไม่ครบ, ยอดไม่ใช่จำนวนเต็ม และยอดรวมเกินช่วง PostgreSQL ในเครื่องยืนยันว่าทั้งสี่ชุดยังอยู่และบัญชีอื่นอ่านรายการไม่ได้
+- wheel ตัวอย่างที่ cross-build จาก Dockerfile เดียวกับ Railway ติดตั้งด้วย `pip --no-index --no-deps` และผ่านการตรวจเทียบผลทั้ง CPython 3.10.20 และ 3.14.6 บน Windows x64 ค่า SHA-256 คือ `4c2f2fac553c1024d0d33c6d0eb3608d7164bcdfd5a60b9f124745529c571c9c` ชุดออฟไลน์ `build/phase5/csv-offline-win_amd64.zip` มี wheel และไฟล์ CSV ทดสอบ
+
+## Phase 4 — NumPy และการติดตั้งออฟไลน์
+
+- ชุด `numpy-v1` ใช้ rust-numpy 0.27.1 กับ PyO3 0.27.2 และระบุ `numpy>=2.2.6,<3` ใน metadata ของ wheel ตัวอย่าง `sum_array` รองรับอาร์เรย์หนึ่งมิติ `float64` และ slice หน้าเว็บแสดงคำสั่งดาวน์โหลด dependency และติดตั้งออฟไลน์เมื่อ wheel พร้อม [ตัวอย่าง Rust](../examples/rust2wheel/numpy_array_sum.rs) · [คู่มือออฟไลน์](../examples/cross_windows/README.md#ติดตั้ง-wheel-ชุด-numpy-แบบออฟไลน์)
+- Playwright บน Edge ผ่าน 16 กรณี สำหรับ Supabase ให้ใช้ [migration เพิ่มคอลัมน์](../supabase/migrations/20261205023224_add_source_revision_library_set.sql) ก่อน [migration เปิดชุด NumPy](../supabase/migrations/20261205030601_allow_numpy_library_set.sql) ผลทดสอบ PostgreSQL ในเครื่องยืนยันว่า Rayon เดิมยังอยู่, NumPy ใช้ได้กับ Rust และ RLS ยังแยกบัญชี การตรวจ production ผ่าน MCP ยังติด OAuth refresh และยังไม่ได้ deploy
+- wheel ตัวอย่างที่ cross-build บน Linux Docker ในเครื่องติดตั้งด้วย `pip --no-index --find-links` ใน virtualenv ใหม่บน Windows x64 ได้ทั้ง CPython 3.10.20 กับ NumPy 2.2.6 และ CPython 3.14.6 กับ NumPy 2.5.5 ผลตรงกับ NumPy ทั้งอาร์เรย์ปกติ, stride บวก, stride ลบ และอาร์เรย์ว่าง ตัวอย่างปฏิเสธ `int64` ด้วย `TypeError`
+- สร้าง wheel ซ้ำด้วย Dockerfile เดียวกับ Railway ผ่านบน Rust 1.90 ในเครื่อง และตรวจเรียกตัวอย่างซ้ำผ่านทั้งสอง runtime ค่า SHA-256 คือ `5e651439460e7b778531032e13200b0b309da402689e12282bb7d027ff4166d3` ชุดออฟไลน์อยู่ที่ `build/phase4/numpy-offline-win_amd64.zip` มี wheel ตัวอย่างและ NumPy ของทั้งสองรุ่น ส่วน pytest ผ่าน 12 กรณีในเส้นทาง API และ Rust wheel
+
+## Phase 3 — วัดผลจาก Python
+
+- pyperf ผ่านครบ 17 กรณีและตรวจผลลัพธ์เทียบ Python ทุกขนาด รวมลำดับคีย์ของ `count_rows` ที่ 8,192 และ 131,072 แถว `IndexMap` ลดเวลาจาก Python ราว 15–22% ส่วน Rayon 4 เธรดลดเวลาจาก Rust เธรดเดียวราว 46–55% ในสามขนาดที่วัดตั้งแต่ 8,192 บรรทัด ข้อมูล 128 บรรทัดใช้ Rust เธรดเดียวเร็วกว่า
+- ใช้ Windows x64 CPython 3.14.6 จากฐาน Git `1966adb` พร้อมโค้ด Phase 1–2 ใน workspace สคริปต์ ตัวอย่าง Rust และ lockfile สำหรับ IndexMap อยู่ใน `benchmarks/` ข้อมูลดิบ `build/phase3/timings.json` และ `build/phase3/build_times.json` อยู่ในโฟลเดอร์ build ที่ Git ข้าม
+
+## Phase 2 — Rayon ใน Rust editor
+
+- Rust editor เลือกชุดพื้นฐานหรือ Rayon ได้ ปุ่ม **ตัวอย่าง Rayon** เปิดซอร์สพร้อมเลือกชุดให้ เมื่อเปิดรายการจาก History จะได้ชุดเดิม และถ้า compiler แจ้งว่าหา Rayon ไม่พบในชุดพื้นฐาน หน้าเว็บจะแนะนำให้เปลี่ยนชุด [ตัวอย่าง Rayon](../examples/rust2wheel/rayon_count_lines.rs)
+- เว็บ build และ Playwright บน Edge ผ่าน 15 กรณี รวมขั้นโหลดตัวอย่าง Rayon แก้ชุดหลัง compiler แจ้งปัญหา และเปิดรายการ Rust จาก History แล้วส่ง Build ด้วยชุดเดิม
+- API และ Rust wheel ผ่าน pytest 10 กรณีบน Windows ผลครอบคลุม Build และดาวน์โหลด wheel ของทั้งสองชุด ติดตั้งด้วย pip แบบออฟไลน์ และเรียก `count_matching_lines("ok\\nerror\\nerror", "error")` จาก wheel ชุด Rayon ได้ `2`
+- ฐาน Git ยังอยู่ที่ `1966adb` ตัวเลือก Rust, งาน History และ migration ยังอยู่ใน workspace Railway CLI ตรวจว่า deployment `7107a267-1b99-4b43-a8a5-229d00ba235c` ออนไลน์ คอลัมน์ `library_set` ยังรอตรวจบน Supabase production เพราะ MCP ต่ออายุ OAuth ไม่สำเร็จ และ CLI ยังไม่มีเซสชัน
+
+## Phase 1 — ชุดไลบรารี Rust
+
+- `core-v1` ใช้ PyO3 0.27.2 สำหรับ Python และ Rust ส่วน `rayon-v1` เพิ่ม Rayon 1.11.0 สำหรับ Rust ทั้งสองชุดใช้ Cargo lockfile ของตัวเองและติดตั้ง wheel โดยใช้ Python อย่างเดียวได้ [รายการชุดไลบรารี](../src/py2wheel/build/library_sets.py)
+- API รับ `librarySet` ในคำขอ Build และบันทึกประวัติ ใช้ `core-v1` เมื่อไม่ได้ส่งค่า ตรวจชุดก่อนบันทึกและเข้าคิว รหัสคำขอเดิมลองใหม่ได้เมื่อใช้ชุดเดิม เปิดรายการจาก History แล้ว editor ส่งชุดเดิมใน Build ครั้งใหม่
+- ใช้ [migration เพิ่ม library_set](../supabase/migrations/20261205023224_add_source_revision_library_set.sql) ก่อน deploy แอป รายการเดิมจะได้ `core-v1` ทดสอบ migration ใน PostgreSQL แบบฝังตัวแล้ว การ migrate และผลตรวจ Data API บน production ยังรอรอบ deploy
+- ผลบน Windows x64 CPython 3.14.6 ผ่าน pytest 91 กรณี รวม Build, ดาวน์โหลด, ตรวจ hash, ติดตั้งออฟไลน์ และเรียกฟังก์ชันของ wheel ทั้งสองชุด ตัวอย่าง Rayon ให้ `square_sum([1, 2, 3]) == 14` หลังปรับการรายงาน conflict รัน API ซ้ำผ่าน 8 กรณี Playwright บน Edge ผ่าน 14 กรณี รวมเปิดงาน Rust จาก History ในแท็บใหม่ รีเฟรช และส่ง Build ด้วย `rayon-v1` ตรวจแพ็กเกจ `py2wheel` แล้วว่ารวม lockfile ทั้งสองไว้
+
+## ผลตรวจ Phase 0 ฝั่ง Rust
+
+- ผู้ใช้ให้ปิด Phase 0 หลังยืนยันล็อกอิน, Build, ดาวน์โหลด และเปิดรายการเดิมจาก History การ Build ซ้ำจากรายการนั้นบน Railway ยังไม่มีผลยืนยันในแชตนี้
+- พบสาเหตุที่ประวัติ Rust ดูเหมือนหายเมื่อเปิดแท็บหรือเบราว์เซอร์ใหม่ ตัวเว็บเดิมขอประวัติเฉพาะภาษาของ editor แท็บใหม่เริ่มที่ Python ส่วนรีเฟรชในแท็บเดิมยังอยู่ที่ Rust ใน workspace แก้ให้ History ขอประวัติทั้งสองภาษาของเจ้าของผ่าน Data API และสลับภาษา editor เมื่อเปิดซอร์ส การทดสอบ API ยืนยันว่าบัญชีเดียวกันในอีกเซสชันเห็นรายการ Rust และบัญชีอื่นเห็นรายการว่าง การทดสอบบน Edge ยืนยันว่าแท็บที่เริ่มที่ Python เปิดซอร์ส Rust ได้โดยร่าง Python ยังอยู่
+- Railway CLI ยืนยันว่า production ออนไลน์และ deployment `7107a267-1b99-4b43-a8a5-229d00ba235c` สำเร็จ HTTP log ยืนยันการดาวน์โหลด wheel ได้ 200 เวลา 21:42 น. วันที่ 4 ธันวาคม 2026 ตามเวลาไทย Deployment มาจาก workspace ผ่าน CLI และใช้ฐาน Git `1966adb` การแก้ Supabase ที่ระบุด้านล่างยังอยู่ใน workspace
+- ติดตั้ง `count_prime_gaps_over-0.1.0-cp310-abi3-win_amd64.whl` จากโฟลเดอร์ Downloads ใน virtualenv ใหม่บน Windows x64 CPython 3.14.6 ด้วย `pip install --no-index --no-deps` สำเร็จ ตรวจ `import` และผลกับ Python อ้างอิงผ่าน 5 กรณี เช่น `count_prime_gaps_over(20, 3) == 2` ค่า SHA-256 คือ `7d2d6f29e35d15e5e3d3372c09fc298e053e73dad85d3de44af9d781e06592c0`
+- Playwright บน Edge ในเครื่องผ่าน 2 กรณีที่ตรวจการใช้รหัสคำขอเดิมเมื่อ retry และการเปิดซอร์สจาก History ส่วน `web/test_phase_c.py` และ `web/test_rust_build.py` ผ่านรวม 9 กรณี การตรวจบน Railway ใช้ผลที่ผู้ใช้ยืนยันและ HTTP log เนื่องจากเบราว์เซอร์ของ Codex เข้าไม่ถึงเซสชันที่ล็อกอินแล้ว
 
 ## เว็บที่ใช้งานอยู่
 
 - [เปิดเว็บบน Railway](https://py-2-wheel-production.up.railway.app/) ผ่าน HTTPS จากเบราว์เซอร์ด้วยบัญชี `wheel` รหัสเก็บบน PC ที่ตั้งค่าใน `%LOCALAPPDATA%\rustpy2wheel-railway-access.txt` วิธีเข้าและตั้งค่าอยู่ใน [คู่มือ deploy](../examples/cross_windows/README.md) ปัจจุบันใช้ URL นี้ได้โดยตรง
-- Railway project `ideal-illumination` / service `py-2-wheel` / environment `production` ล่าสุดที่ตรวจคือ deployment `db19e77e-6233-4ccd-94db-83041ff2ebde` จาก workspace ผ่าน CLI เว็บและตัว build อยู่ใน container เดียว ใช้กับซอร์สที่เจ้าของเชื่อถือ SQLite และไฟล์งานอยู่ใน container และอาจหายเมื่อ redeploy ยังไม่ได้เชื่อม Supabase
+- Railway project `ideal-illumination` / service `py-2-wheel` / environment `production` ใช้ deployment `7107a267-1b99-4b43-a8a5-229d00ba235c` จาก workspace ผ่าน CLI ตรวจแล้วว่า HTTPS ตอบ 200 และ redirect ผ่าน Supabase ไป GitHub ด่าน Basic Auth ยังทำงาน ประวัติซอร์สใช้ Supabase ส่วนงาน Build และ wheel ชั่วคราวอยู่ใน container
+- เปิดเฉพาะ GitHub ผ่าน `SUPABASE_AUTH_PROVIDERS=github` ส่วน UI ของ Google อยู่ในคอมเมนต์ Callback ของเว็บคือ `https://py-2-wheel-production.up.railway.app/auth/github/callback` หากกลับไป `localhost:3000` หลังอนุญาต ให้ตรวจ Site URL และ Redirect URLs ใน Supabase
+- เมื่อส่ง Build เว็บบันทึกชื่อโมเดล ชื่อโมดูล ภาษา และซอร์สลง `public.source_revisions` ตามเจ้าของก่อนเข้าคิว จึงเก็บฉบับที่คอมไพล์ไม่ผ่านได้ รหัสคำขอเดิมใช้ลองใหม่ได้ ปุ่มบันทึกด้วยตนเองใช้ตารางเดียวกัน ก่อนเปิด production ตรวจ SQLite เดิมพบประวัติ 0 รายการ
+- หลังล็อกอินครั้งแรก ทั้งประวัติและการบันทึกก่อน Build ได้ HTTP 503 รหัส `PGRST002` บันทึก PostgREST ระบุ `pg_pgrst_no_exposed_schemas` แก้โดยตั้ง `pgrst.db_schemas=public` ให้ role `authenticator` ผ่าน SQL แล้ว reload config และ schema ค่านี้มีผลเหนือ Exposed schemas ในแดชบอร์ด
+- หลังแก้ ทดสอบ Data API จริงด้วยสองบัญชี บัญชีเจ้าของบันทึกได้ HTTP 201 อ่านชื่อภาษาไทยและซอร์สกลับมาตรงต้นฉบับ และลบได้หนึ่งรายการ อีกบัญชีอ่านและลบได้ศูนย์รายการ ล้างข้อมูลและบัญชีทดสอบทั้งสองแล้ว
 - Python และ Rust รองรับทั้งฟังก์ชันและคลาสในไฟล์เดียว ผลลัพธ์เป้าหมาย `cp310-abi3-win_amd64` สำหรับ Windows x64 กับ CPython แบบเปิด GIL ดู [ขอบเขต Python/OOP](supported_syntax.md) และ [คู่มือหน้าเว็บ](../web/src/GuideLessons.tsx)
 
 ## ฐาน Git และผลตรวจ
 
-- `main` และ `origin/main` ที่ตรวจในเครื่องอยู่ที่ `bc0a681` งาน deploy อยู่ต่อจาก commit นี้: `Dockerfile` และ `.dockerignore` ยัง untracked ส่วน `src/py2wheel/build/wheel.py`, `web/server.py`, `web/workspace.py` และ `examples/cross_windows/README.md` มีการแก้ในเครื่อง ต้องรวมงาน deploy ก่อนใช้ GitHub เป็นฐานสำหรับ deploy ซ้ำ นอกจากนี้มีการแก้ `AGENTS.md` และเพิ่มเอกสารกับสคริปต์สำหรับฐานวัด Phase 0
+- ฐาน Git ในเครื่องอยู่ที่ `1966adb` บน `main` งาน Supabase และปุ่ม GitHub ที่ deploy ยังเป็นการเปลี่ยนแปลงใน workspace ให้รวมงานเหล่านี้ก่อนใช้ GitHub เป็นฐานสำหรับ deploy ซ้ำ
+- ไฟล์ใหม่ที่ต้องติดตามเมื่อรวมงาน ได้แก่ [ตัวเชื่อม Supabase](../web/supabase_account.py), [การแยก draft ตามเซสชัน](../web/src/account.ts) และ [migration ตารางประวัติ](../supabase/migrations/20261203185045_create_source_revisions.sql) รวมถึงการแก้ Dockerfile และ `.dockerignore` เพื่อให้ image มีไฟล์ที่ backend ใช้
+- รุ่น UI ที่เปิดเฉพาะ GitHub ผ่าน `web/test_phase_c.py` 8 กรณีและ Playwright บน Edge 13 กรณีในเครื่อง บน production ตรวจหน้าเว็บได้ HTTP 200 เส้นทาง Google ได้ 404 และการอ่านประวัติโดยไม่มีเซสชัน GitHub ได้ 401
+
+## หลักฐานเดิมของ compiler และหน้าเว็บก่อนเชื่อม Supabase
+
+สถานะ deploy และจำนวน tests ด้านล่างเป็นผล ณ รอบทดสอบของแต่ละระยะ สำหรับงานภาษาบน PC บริษัทให้เริ่มจาก [ชุดวัดความครอบคลุม](language-coverage-baseline.md)
+
 - Deployment HTTPS ผ่านการตรวจหน้าเว็บและ assets, การขอรหัสผ่าน และการปฏิเสธ Origin อื่น ทดสอบส่ง Rust ผ่าน API ดาวน์โหลด wheel ตรวจ SHA-256 ติดตั้งออฟไลน์บน Windows x64 CPython 3.14.6 และเรียก `add(2, 3)` ได้ `5` ส่วนกรณีที่ผู้ใช้พบจาก PC บริษัทยังไม่มีซอร์สฉบับย่อและ diagnostic สำหรับรันซ้ำ
 - Deployment ส่วนตัวก่อนหน้าผ่าน API สำหรับ Python/Rust ทั้งฟังก์ชันและคลาส รวม 4 wheels บน Windows 3.14.6 ส่วนการทดสอบข้ามรุ่นก่อนหน้านั้นใช้ wheel จาก Linux บน Windows 3.10–3.15 และ 3.16.0a2 ดู log ใน `build/linux-windows-poc/` ของ checkout เดิม
 - Phase 0 วัดบน Windows x64 CPython 3.14.6 ได้ผลตามคาด 13 กรณี สร้าง ติดตั้งออฟไลน์ และเรียกใช้ 3 wheels อีก 10 กรณีหยุดที่ขั้นตรวจซอร์สตามฐาน และ unit tests ผ่าน 54 รายการ ดู [ผลและวิธีรันซ้ำ](language-coverage-baseline.md)

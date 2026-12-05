@@ -3,7 +3,8 @@ import { createRoot } from "react-dom/client";
 import { copy, type Language, type Notice, type SourceLanguage as Mode } from "./copy";
 import "./style.css";
 import { indent } from "./indent";
-import { History } from "./History";
+import { CORE_LIBRARY_SET, CSV_LIBRARY_SET, History, NUMPY_LIBRARY_SET, RAYON_LIBRARY_SET, type HistoryDraft } from "./History";
+import { mutationHeaders, setDraftScope, usesSupabaseAccounts } from "./account";
 import { ThemeSwitch } from "./ThemeSwitch";
 import { SourceInk, CodeSample } from "./SourceInk";
 import { GuideReference } from "./GuideReference";
@@ -12,6 +13,9 @@ import { GuideLessons } from "./GuideLessons";
 import rustSource from "../../examples/rust2wheel/add.rs?raw";
 import pythonClassSource from "../../examples/inspector.py?raw";
 import rustClassSource from "../../examples/rust2wheel/inspector.rs?raw";
+import rayonSource from "../../examples/rust2wheel/rayon_count_lines.rs?raw";
+import numpySource from "../../examples/rust2wheel/numpy_array_sum.rs?raw";
+import csvSource from "../../examples/rust2wheel/csv_category_totals.rs?raw";
 const example = `def count_defects(scores: list[float], threshold: float) -> int:
     count: int = 0
     for score in scores:
@@ -22,11 +26,24 @@ const initial = {
   source: example,
   name: "inspection_native",
   file: "inspection.py",
+  modelName: "",
+  librarySet: CORE_LIBRARY_SET,
+  retryId: "",
   jobId: "",
 };
-const rustInitial = { source: rustSource.trimEnd(), name: "demo", file: "add.rs", jobId: "" };
-type SavedDraft = Partial<typeof initial> & { until?: number; beforeSample?: typeof initial | null };
+const rustInitial = { ...initial, source: rustSource.trimEnd(), name: "demo", file: "add.rs" };
+const rayonExample = { ...rustInitial, source: rayonSource.trimEnd(), name: "rayon_count_lines",
+  file: "rayon_count_lines.rs", librarySet: RAYON_LIBRARY_SET };
+const numpyExample = { ...rustInitial, source: numpySource.trimEnd(), name: "numpy_array_sum",
+  file: "numpy_array_sum.rs", librarySet: NUMPY_LIBRARY_SET };
+const csvExample = { ...rustInitial, source: csvSource.trimEnd(), name: "csv_category_totals",
+  file: "csv_category_totals.rs", librarySet: CSV_LIBRARY_SET };
+type SavedDraft = Partial<typeof initial> & { until?: number; beforeSample?: Partial<typeof initial> | null };
 const unsavedDrafts = new Map<string, SavedDraft>();
+
+function draftKey(mode: Mode) {
+  return mode === "rust" ? "rustpy2wheel-rust-draft" : "workspace";
+}
 
 function readDraft(key: string): SavedDraft {
   try {
@@ -36,12 +53,14 @@ function readDraft(key: string): SavedDraft {
     return {};
   }
 }
-function restore(key: string, initial: typeof rustInitial) {
-  const saved = readDraft(key);
+function restore(saved: Partial<typeof initial>, initial: typeof rustInitial) {
   return {
     source: saved.source ?? initial.source,
     file: saved.file ?? initial.file,
     name: saved.name ?? initial.name,
+    modelName: saved.modelName ?? "",
+    librarySet: saved.librarySet ?? CORE_LIBRARY_SET,
+    retryId: saved.retryId ?? "",
     jobId: saved.jobId ?? "",
   };
 }
@@ -49,6 +68,7 @@ type Job = {
   id: string;
   target?: string;
   module: string;
+  librarySet?: string;
   status: "queued" | "checking" | "building" | "ready" | "failed";
   filename?: string;
   error?: string;
@@ -80,8 +100,9 @@ const MAX_EDITOR_HEIGHT = 1200;
 function classExample(mode: Mode) {
   const rust = mode === "rust";
   return {
+    ...initial,
     source: (rust ? rustClassSource : pythonClassSource).replace(/\r\n?/g, "\n").trimEnd(),
-    file: rust ? "inspector.rs" : "inspector.py", name: "inspector_native", jobId: "",
+    file: rust ? "inspector.rs" : "inspector.py", name: "inspector_native",
   };
 }
 
@@ -232,7 +253,11 @@ function App() {
         </div>
         {guidePage ? <Guide mode={mode} language={language} /> :
           <Workspace key={mode} mode={mode} language={language} sending={sending} setSending={setSending}
-            editorHeight={editorHeight} setEditorHeight={setEditorHeight} />}
+            editorHeight={editorHeight} setEditorHeight={setEditorHeight}
+            openInMode={(draft, value) => {
+              unsavedDrafts.set(draftKey(value), { ...draft, until: Date.now() + 86400000 });
+              selectMode(value);
+            }} />}
       </main>
       <footer className="site-footer" lang="en">
         <div className="footer-credit">
@@ -247,9 +272,10 @@ function App() {
   </>);
 }
 
-function Workspace({ mode, language, sending, setSending, editorHeight, setEditorHeight }: {
+function Workspace({ mode, language, sending, setSending, editorHeight, setEditorHeight, openInMode }: {
   mode: Mode; language: Language; sending: boolean; setSending: (value: boolean) => void;
   editorHeight: number; setEditorHeight: (value: number) => void;
+  openInMode: (draft: HistoryDraft, mode: Mode) => void;
 }) {
   const resizeDrag = useRef<{ pointer: number; y: number; height: number } | null>(null);
   function resizeEditor(height: number) {
@@ -266,14 +292,18 @@ function Workspace({ mode, language, sending, setSending, editorHeight, setEdito
   const classSeed = classExample(mode);
   const [previewClass, setPreviewClass] = useState(false);
   const preview = previewClass ? classSeed : seed;
-  const storageKey = rust ? "rustpy2wheel-rust-draft" : "workspace";
-  const [draft, setDraft] = useState(() => restore(storageKey, seed));
-  const [beforeSample, setBeforeSample] = useState(() => readDraft(storageKey).beforeSample ?? null);
+  const storageKey = draftKey(mode);
+  const [draft, setDraft] = useState(() => restore(readDraft(storageKey), seed));
+  const [beforeSample, setBeforeSample] = useState(() => {
+    const backup = readDraft(storageKey).beforeSample;
+    return backup ? restore(backup, seed) : null;
+  });
   const [target, setTarget] = useState<Target | null>();
   // Runners that predate language negotiation accept Python only.
   const supported = !!target && (target.languages ?? ["python"]).includes(mode);
   const [job, setJob] = useState<Job | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [buildHistoryVersion, setBuildHistoryVersion] = useState(0);
   const editor = useRef<HTMLTextAreaElement>(null);
   const leaveEditor = useRef(false);
   const numbers = useRef<HTMLPreElement>(null);
@@ -352,13 +382,15 @@ function Workspace({ mode, language, sending, setSending, editorHeight, setEdito
         if (r.status === 404) {
           setDraft((d) => ({ ...d, jobId: "" }));
           setJob(null);
-          setNotice("expired");
+          setNotice(draft.retryId ? "retryBuild" : "expired");
           return;
         }
         if (!r.ok) throw Error();
         const item: Job = await r.json();
         if (cancelled) return;
         setJob(item);
+        if (draft.retryId) setBuildHistoryVersion(version => version + 1);
+        setDraft((d) => d.retryId ? { ...d, retryId: "" } : d);
         setNotice(null);
         if (!["failed", "ready"].includes(item.status))
           timer = setTimeout(poll, 700);
@@ -374,7 +406,7 @@ function Workspace({ mode, language, sending, setSending, editorHeight, setEdito
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [draft.jobId, sending]);
+  }, [draft.jobId, draft.retryId, sending]);
   useEffect(() => {
     if (job?.status !== "ready" || !job.expires) return;
     const timer = setTimeout(
@@ -388,14 +420,16 @@ function Workspace({ mode, language, sending, setSending, editorHeight, setEdito
     return () => clearTimeout(timer);
   }, [job]);
   function edit(fields: Partial<typeof initial>) {
-    setDraft((d) => ({ ...d, ...fields, jobId: "" }));
+    setDraft((d) => ({ ...d, ...fields, jobId: "", retryId: "" }));
     setJob(null);
     setNotice(null);
   }
   function useExample(next: typeof initial) {
-    if (draft.source === next.source && draft.file === next.file && draft.name === next.name) return;
-    const isExample = [seed, classSeed].some(item =>
-      item.source === draft.source && item.file === draft.file && item.name === draft.name);
+    if (draft.source === next.source && draft.file === next.file && draft.name === next.name
+        && draft.librarySet === next.librarySet) return;
+    const isExample = (rust ? [seed, classSeed, rayonExample, numpyExample, csvExample] : [seed, classSeed]).some(item =>
+      item.source === draft.source && item.file === draft.file && item.name === draft.name
+      && item.librarySet === draft.librarySet && item.modelName === draft.modelName);
     if (!isExample) setBeforeSample(draft);
     edit(next);
   }
@@ -407,23 +441,38 @@ function Workspace({ mode, language, sending, setSending, editorHeight, setEdito
     }
     setSending(true);
     setNotice(null);
-    const id = crypto.randomUUID().replaceAll("-", "");
+    const id = draft.retryId || crypto.randomUUID().replaceAll("-", "");
     setJob(null);
-    setDraft((d) => ({ ...d, jobId: id }));
+    setDraft((d) => ({ ...d, jobId: id, retryId: usesSupabaseAccounts() ? id : "" }));
     try {
       const r = await fetch("/api/jobs", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, module: draft.name, source: draft.source, language: mode }),
+        headers: mutationHeaders(),
+        body: JSON.stringify({ id, module: draft.name, modelName: draft.modelName,
+          source: draft.source, language: mode, librarySet: draft.librarySet ?? CORE_LIBRARY_SET }),
       });
       if (!r.ok) {
-        if (r.status >= 500) throw Error();
-        setDraft((d) => ({ ...d, jobId: "" }));
-        setNotice(requestNotices[r.status] ?? "submitFailed");
+        const error = (await r.json().catch(() => null))?.error;
+        const retry = error === "source_save_failed" || error === "runner_busy_source_saved";
+        if (error === "runner_busy_source_saved") setBuildHistoryVersion(version => version + 1);
+        if (r.status >= 500 && !retry) throw Error();
+        setDraft((d) => ({ ...d, jobId: "", retryId: retry ? id : "" }));
+        const notice = ({
+          source_save_failed: "sourceSaveFailed",
+          runner_busy_source_saved: "runnerBusySourceSaved",
+          source_conflict: "sourceConflict",
+          sign_in_required: "signInRequired",
+          session_changed: "sessionChanged",
+          invalid_source: "invalidSource",
+          module_dependency_conflict: "moduleDependencyConflict",
+        } as Partial<Record<string, Notice>>)[error];
+        setNotice(notice ?? requestNotices[r.status] ?? "submitFailed");
         return;
       }
       const item: Job = await r.json();
       setJob(item);
+      if (usesSupabaseAccounts()) setBuildHistoryVersion(version => version + 1);
+      setDraft((d) => ({ ...d, retryId: "" }));
     } catch {
       // The runner may already have accepted the job. Poll its original ID.
       setNotice("reconnecting");
@@ -466,6 +515,29 @@ function Workspace({ mode, language, sending, setSending, editorHeight, setEdito
                 </button>
               </div>
             </div>
+            {rust && (
+              <div className="library-controls">
+                <label>
+                  {base.rust.librarySet}
+                  <select value={draft.librarySet ?? CORE_LIBRARY_SET} disabled={busy}
+                    onChange={event => edit({ librarySet: event.target.value })}>
+                    <option value={CORE_LIBRARY_SET}>{base.rust.coreSet}</option>
+                    <option value={RAYON_LIBRARY_SET}>{base.rust.rayonSet}</option>
+                    <option value={NUMPY_LIBRARY_SET}>{base.rust.numpySet}</option>
+                    <option value={CSV_LIBRARY_SET}>{base.rust.csvSet}</option>
+                  </select>
+                </label>
+                <button type="button" disabled={busy} onClick={() => useExample(rayonExample)}>
+                  {base.rust.rayonExample}
+                </button>
+                <button type="button" disabled={busy} onClick={() => useExample(numpyExample)}>
+                  {base.rust.numpyExample}
+                </button>
+                <button type="button" disabled={busy} onClick={() => useExample(csvExample)}>
+                  {base.rust.csvExample}
+                </button>
+              </div>
+            )}
             <div className="editor">
               <div className="toolbar">
                 <strong>
@@ -625,6 +697,16 @@ function Workspace({ mode, language, sending, setSending, editorHeight, setEdito
             {draft.source === classSeed.source && (
               <p className="sample">{text.example} <code>Inspector(0.8).is_defect(0.9)</code> → <b>True</b></p>
             )}
+            {rust && draft.source === rayonExample.source && (
+              <p className="sample">{text.example} <code>{'count_matching_lines("ok\\nerror\\nerror", "error")'}</code> → <b>2</b></p>
+            )}
+            {rust && draft.source === numpyExample.source && (
+              <p className="sample">{text.example} <code>sum_array(np.arange(6.0)[::2])</code> → <b>6.0</b></p>
+            )}
+            {rust && draft.source === csvExample.source && (
+              <p className="sample">{text.example} <code>{'totals_by_category("category,amount\\nParts,5\\nParts,7")'}</code>{" "}
+                → <b>{'{"Parts": 12}'}</b></p>
+            )}
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -642,6 +724,11 @@ function Workspace({ mode, language, sending, setSending, editorHeight, setEdito
                   onChange={(e) => edit({ name: e.target.value })}
                 />
               </label>
+              {usesSupabaseAccounts() && <label>
+                {text.modelName}
+                <input disabled={busy} value={draft.modelName} placeholder={draft.name}
+                  onChange={(e) => edit({ modelName: e.target.value })} />
+              </label>}
               <label>
                 {text.target}
                 <output>{target?.target ?? (target === null ? text.notices.runnerUnavailable : text.loadingTarget)}</output>
@@ -695,6 +782,15 @@ function Workspace({ mode, language, sending, setSending, editorHeight, setEdito
                       )}
                     </p>
                     <pre lang="en">{job.error}</pre>
+                    {rust && draft.librarySet !== RAYON_LIBRARY_SET
+                      && /(?:unresolved import|cannot find (?:module|crate)|undeclared crate or module|failed to resolve).*\brayon\b/.test(job.error)
+                      && <p>{base.rust.rayonRequired}</p>}
+                    {rust && draft.librarySet !== NUMPY_LIBRARY_SET
+                      && /(?:unresolved import|cannot find (?:module|crate)|undeclared crate or module|failed to resolve).*\bnumpy\b/.test(job.error)
+                      && <p>{base.rust.numpyRequired}</p>}
+                    {rust && draft.librarySet !== CSV_LIBRARY_SET
+                      && /(?:unresolved import|cannot find (?:module|crate)|undeclared crate or module|failed to resolve).*\bcsv\b/.test(job.error)
+                      && <p>{base.rust.csvRequired}</p>}
                     {!rust && /GeneratorExp|ListComp|SetComp|DictComp/.test(
                       job.error,
                     ) ? (
@@ -738,6 +834,15 @@ function Workspace({ mode, language, sending, setSending, editorHeight, setEdito
                         job.module +
                         '.__file__)"'}
                     </pre>
+                    {(job.librarySet ?? draft.librarySet) === NUMPY_LIBRARY_SET && (
+                      <details open>
+                        <summary>{base.rust.numpyOffline}</summary>
+                        <p>{base.rust.numpyPrepare}</p>
+                        <pre>{`py -3.14 -m pip download --only-binary=:all: --dest wheelhouse "./${job.filename}"`}</pre>
+                        <p>{base.rust.numpyInstall}</p>
+                        <pre>{`py -3.14 -m pip install --force-reinstall --no-index --find-links=wheelhouse "./wheelhouse/${job.filename}"`}</pre>
+                      </details>
+                    )}
                     {job.usage && (
                       <div className="usage">
                         <h3>
@@ -785,7 +890,12 @@ function Workspace({ mode, language, sending, setSending, editorHeight, setEdito
               supported={supported}
               draft={draft}
               busy={busy}
-              open={(d) => {
+              buildHistoryVersion={buildHistoryVersion}
+              open={(d, value) => {
+                if (value !== mode) {
+                  openInMode(d, value);
+                  return;
+                }
                 setBeforeSample(null);
                 edit(d);
                 editor.current?.focus();
@@ -796,4 +906,22 @@ function Workspace({ mode, language, sending, setSending, editorHeight, setEdito
   );
 }
 
-createRoot(document.getElementById("root")!).render(<App />);
+const root = createRoot(document.getElementById("root")!);
+if (new URLSearchParams(location.search).get("page") === "guide") {
+  root.render(<App />);
+} else {
+  fetch("/api/account")
+    .then(async (response) => {
+      if (!response.ok) throw Error(String(response.status));
+      const account = await response.json();
+      setDraftScope(account.draftScope);
+      root.render(<App />);
+    })
+    .catch(() => {
+      const th = navigator.language.toLowerCase().startsWith("th");
+      root.render(<main>
+        <p role="alert">{th ? "ตรวจสอบบัญชีไม่สำเร็จ" : "Unable to check your account."}</p>
+        <button onClick={() => location.reload()}>{th ? "ลองใหม่" : "Retry"}</button>
+      </main>);
+    });
+}

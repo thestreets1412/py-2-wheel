@@ -5,6 +5,13 @@ import pytest
 from py2wheel.build import wheel
 from py2wheel.build.wheel import BuildError, run
 from py2wheel.cli import main
+from py2wheel.build.project import write_crate
+
+
+def test_numpy_extension_cannot_replace_its_runtime_dependency(tmp_path):
+    with pytest.raises(ValueError, match="numpy"):
+        write_crate(tmp_path, "numpy", "", "numpy-v1")
+    assert not list(tmp_path.iterdir())
 
 
 def test_explicit_null_is_not_an_argument_array(capsys):

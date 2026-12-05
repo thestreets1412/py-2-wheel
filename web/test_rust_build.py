@@ -9,15 +9,52 @@ from threading import Thread
 import time
 from uuid import uuid4
 from wsgiref.simple_server import make_server
+from zipfile import ZipFile
 
 import requests
+import pytest
 
 from server import TARGET, create_app
 from workspace import Workspace
 
+SAMPLES = Path(__file__).resolve().parents[1] / "examples/rust2wheel"
 
-def submit_and_wait(client, url, source):
+CSV_CHECKS = r"""
+from collections import defaultdict
+from csv import DictReader
+from io import StringIO
+from pathlib import Path
+from math_native import totals_by_category
+
+text = Path(sys.argv[2]).read_text(encoding="utf-8")
+expected = defaultdict(int)
+for row in DictReader(StringIO(text)):
+    expected[row["category"]] += int(row["amount"])
+assert expected == {'Hardware, parts': 100, 'Support "Priority"': 75, 'ทีม\nทดสอบ': 42}
+assert totals_by_category(text) == dict(expected)
+assert list(totals_by_category(text)) == sorted(expected)
+assert totals_by_category("category,amount\r\nParts,12\r\n") == {"Parts": 12}
+assert totals_by_category("category,amount\n") == {}
+for invalid, error in (
+    ("item,amount\nParts,1\n", ValueError),
+    ("category,amount\nParts\n", ValueError),
+    ("category,amount\nParts,1.5\n", ValueError),
+    ("category,amount\n,2\n", ValueError),
+    ("category,amount\nParts,9223372036854775807\nParts,1\n", OverflowError),
+):
+    try:
+        totals_by_category(invalid)
+    except error:
+        pass
+    else:
+        raise AssertionError(f"Expected {error.__name__} for {invalid!r}")
+"""
+
+
+def submit_and_wait(client, url, source, library_set=None):
     data = dict(id=uuid4().hex, language="rust", module="math_native", source=source)
+    if library_set is not None:
+        data["librarySet"] = library_set
     response = client.post(url, json=data, timeout=10)
     assert response.status_code == 202
     job_url = url + "/" + data["id"]
@@ -27,13 +64,15 @@ def submit_and_wait(client, url, source):
         response.raise_for_status()
         job = response.json()
         assert job["language"] == "rust"
+        assert job["librarySet"] == (library_set or "core-v1")
         if job["status"] in ("ready", "failed"):
             return job_url, job
         time.sleep(0.5)
     raise AssertionError("Rust build timed out")
 
 
-def test_rust_guest_download_and_source_coordinates(tmp_path):
+@pytest.mark.parametrize("library_set", [None, "rayon-v1", "numpy-v1", "csv-v1"])
+def test_rust_guest_download_and_source_coordinates(tmp_path, library_set):
     with ThreadPoolExecutor(max_workers=1) as pool, make_server("127.0.0.1", 0, None) as http:
         http.set_app(create_app(Workspace(tmp_path, pool, TARGET), http.server_port))
         jobs = f"http://127.0.0.1:{http.server_port}/api/jobs"
@@ -42,16 +81,19 @@ def test_rust_guest_download_and_source_coordinates(tmp_path):
         try:
             with requests.Session() as client:
                 client.trust_env = False
-                bad_line = '\t/* ทดสอบ 🦀 */ "wrong"'
-                source = "#[pyfunction]\r\nfn broken() -> i64 {\r\n" + bad_line + "\r\n}"
-                url, failed = submit_and_wait(client, jobs, source)
-                assert failed["status"] == "failed" and "mismatched types" in failed["error"], failed
-                assert (failed["line"], failed["column"]) == (3, bad_line.index('"') + 1)
-                assert client.get(url + "/wheel", timeout=10).status_code == 404
+                if library_set is None:
+                    bad_line = '\t/* ทดสอบ 🦀 */ "wrong"'
+                    source = "#[pyfunction]\r\nfn broken() -> i64 {\r\n" + bad_line + "\r\n}"
+                    url, failed = submit_and_wait(client, jobs, source)
+                    assert failed["status"] == "failed" and "mismatched types" in failed["error"], failed
+                    assert (failed["line"], failed["column"]) == (3, bad_line.index('"') + 1)
+                    assert client.get(url + "/wheel", timeout=10).status_code == 404
 
-                samples = Path(__file__).resolve().parents[1] / "examples/rust2wheel"
-                source = "\n".join((samples / file).read_text(encoding="utf8") for file in ("add.rs", "inspector.rs"))
-                url, ready = submit_and_wait(client, jobs, source)
+                extra = {"rayon-v1": "rayon_count_lines.rs", "numpy-v1": "numpy_array_sum.rs",
+                         "csv-v1": "csv_category_totals.rs"}.get(library_set)
+                sources = ("add.rs", "inspector.rs", extra) if extra else ("add.rs", "inspector.rs")
+                source = "\n".join((SAMPLES / file).read_text(encoding="utf8") for file in sources)
+                url, ready = submit_and_wait(client, jobs, source, library_set)
                 assert ready["status"] == "ready", ready
                 response = client.get(url + "/wheel", timeout=10)
                 response.raise_for_status()
@@ -66,14 +108,37 @@ def test_rust_guest_download_and_source_coordinates(tmp_path):
             http.shutdown()
             thread.join()
 
+    pip_options = ["--no-deps"]
+    with ZipFile(wheel) as archive:
+        metadata = archive.read(next(name for name in archive.namelist() if name.endswith(".dist-info/METADATA")))
+    if library_set != "numpy-v1":
+        assert not any(line.startswith(b"Requires-Dist:") for line in metadata.splitlines())
+    else:
+        requirement = next(line for line in metadata.splitlines() if line.startswith(b"Requires-Dist: numpy"))
+        assert b">=2.2.6" in requirement and b"<3" in requirement
+        wheelhouse = os.getenv("PY2WHEEL_TEST_NUMPY_WHEELHOUSE")
+        if not wheelhouse:
+            pytest.skip("Set PY2WHEEL_TEST_NUMPY_WHEELHOUSE to exercise offline NumPy installation")
+        pip_options = ["--find-links", wheelhouse]
+
     others = filter(None, os.getenv("PY2WHEEL_TEST_PYTHONS", "").split(os.pathsep))
     for index, runtime in enumerate([sys.executable, *others]):
         target = tmp_path / f"installed-{index}"
-        subprocess.run([runtime, "-I", "-m", "pip", "--isolated", "install", "--no-index", "--no-deps",
+        subprocess.run([runtime, "-I", "-m", "pip", "--isolated", "install", "--no-index", *pip_options,
                         "--target", str(target), str(wheel)], check=True)
+        checks = {
+            "rayon-v1": "from math_native import count_matching_lines; "
+                        "assert count_matching_lines('ok\\nerror\\nerror', 'error') == 2",
+            "numpy-v1": "import numpy as np; from math_native import sum_array; a = np.arange(6, dtype=np.float64); "
+                        "assert sum_array(a) == float(a.sum()) == 15.0; "
+                        "assert sum_array(a[::2]) == float(a[::2].sum()) == 6.0; "
+                        "assert sum_array(a[::-1]) == float(a[::-1].sum()) == 15.0",
+            "csv-v1": CSV_CHECKS,
+        }
         subprocess.run([runtime, "-I", "-S", "-c",
                         "import sys, inspect; sys.path.insert(0, sys.argv[1]); from math_native import add, Inspector; "
                         "assert inspect.isbuiltin(add) and add(2, 3) == 5; "
                         "a, b = Inspector.from_percent(80.0), Inspector(0.5); a.set_threshold(0.9); "
-                        "assert Inspector.valid_score(0.8) and not a.is_defect(0.8) and b.is_defect(0.8)",
-                        str(target)], check=True)
+                        "assert Inspector.valid_score(0.8) and not a.is_defect(0.8) and b.is_defect(0.8); "
+                        + checks.get(library_set, ""),
+                        str(target), str(SAMPLES / "category_amounts.csv")], check=True)
