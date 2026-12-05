@@ -1,17 +1,19 @@
 # ส่งต่องาน rustpy2wheel · 5 ธันวาคม 2026
 
-**จุดเริ่ม session ถัดไป** Phase 5 เพิ่มชุด CSV ใน Rust editor แล้ว ก่อน deploy จาก workspace ต้องตรวจและใช้ migration ชุดไลบรารีบน Supabase production ตามลำดับ จากนั้นตรวจ Build และเปิดจาก History บน Railway สำหรับ Rayon, NumPy และ CSV ส่วนผลวัด Phase 3 อยู่ใน [รายงาน](rust-performance-phase3.md)
+**จุดเริ่ม session ถัดไป** รุ่น Phase 5 เปิดบน Railway แล้ว ให้ทดสอบจากเบราว์เซอร์ที่ล็อกอิน GitHub ว่าเปิด History และ Build ซ้ำด้วยชุดเดิมได้ รวมทั้งทดลองโควตาจากบัญชีทั่วไป ผลวัด Phase 3 อยู่ใน [รายงาน](rust-performance-phase3.md)
 
-## เตรียมปล่อยรุ่น GitHub sign-in
+## Production บน Railway
 
-- รุ่นใน workspace ถอดด่าน `wheel` บน HTTPS และตรวจการตั้งค่า Supabase GitHub ก่อนเริ่มเซิร์ฟเวอร์ ตรวจ Data API ของ production แล้วได้ HTTP 400 รหัส `42703` เนื่องจากยังขาด `source_revisions.library_set` ต้องใช้ migration สี่ไฟล์วันที่ `20261205` ตามลำดับก่อนปล่อย CLI ในเครื่องยังไม่มี Supabase management session
+- Deploy จาก Git `bc552ca` ใน branch `codex/rust-library-release` ผ่าน archive ที่มีเฉพาะไฟล์ใน commit สถานะ `SUCCESS` และ deployment ID `3cb75eb0-9cf5-4feb-8b25-12662e18e0ce` ไฟล์ใน workspace ที่ไม่เข้า Git เช่น `.agents/`, `skills-lock.json`, `docs/superpowers/` และ `supabase/.temp/` ไม่ได้ถูกส่งขึ้น Railway
+- นำ migration ทั้งสี่ไฟล์วันที่ `20261205` ขึ้น Supabase project `mkcqcvksjqzxmgieppqo` ด้วย SQL transaction และบันทึก migration ledger ใน transaction เดียวกัน เพราะเส้นทาง pooler ของ `migration up` หลุด ตรวจจาก Data API แล้วว่ามีคอลัมน์ `library_set` และ anonymous ยังถูกปฏิเสธด้วย `42501` ตรวจสิทธิ์ RPC แล้วว่า `authenticated` เรียกฟังก์ชันจองโควตาได้และ `anon` เรียกไม่ได้ ฐานข้อมูลมี identity ของบัญชีเจ้าของแล้ว
+- ตรวจเว็บ production จากเซสชันใหม่ได้ HTTP 200 โดยไม่มี Basic Auth challenge, Build ตอบ 401 `sign_in_required`, History ตอบ 401 และ GitHub sign-in พาไป Supabase Auth ด้วย HTTP 302 ส่วนการ Build และเปิดประวัติจากบัญชีจริงยังรอผลทดสอบในเบราว์เซอร์
 
 - กำหนด 5 งานต่อบัญชีต่อวันตามเวลาไทย งานที่ compiler แจ้งข้อผิดพลาดนับหนึ่งครั้ง คิวเต็มและการลองส่ง ID เดิมไม่กินสิทธิ์เพิ่ม ยกเว้น GitHub ID `81806285` ของ `thestreets1412` ตรวจจาก auth.identities บนฐานข้อมูล [migration โควตา](../supabase/migrations/20261205040000_limit_daily_builds.sql) ทดสอบฐานข้อมูลในเครื่องผ่านกรณีครั้งที่หก, retry, ข้ามวัน, เจ้าของ และ anonymous ส่วนชุดทดสอบ API ผ่าน 10 กรณี
 - โควตาจำกัดจำนวนงานต่อบัญชี ตัว compiler ปัจจุบันอยู่ใน container เดียวกับเว็บ เมื่อเปิดให้บัญชีภายนอกส่ง Rust ควรแยก runner ออกจาก environment และฐานข้อมูลเซสชันของเว็บก่อนใช้งานสาธารณะ
 
 ## รีวิวหลัง Phase 5
 
-- ฐาน Git `1966adb` งานแก้รอบนี้อยู่ใน workspace ทดสอบในเครื่อง การตรวจ production และ deployment ยังเป็นสถานะเดิม
+- ทดสอบการแก้จากฐาน Git `1966adb` ในเครื่องก่อน commit ผลบน production อยู่ในหัวข้อด้านบน
 - ชุด NumPy ตรวจชื่อโมดูล `numpy` ก่อนบันทึกซอร์สและเข้าคิว เพราะ wheel รุ่น `0.1.0` ที่ใช้ชื่อนี้ชนกับ dependency ของตัวเองและ pip ติดตั้งไม่ได้ คู่มือออฟไลน์ให้เตรียม wheel ในโฟลเดอร์ใหม่และใช้ `--force-reinstall` เมื่อชื่อและเวอร์ชันซ้ำกับ Build ก่อน [การตรวจชื่อ](../src/py2wheel/build/library_sets.py) · [คำสั่งติดตั้ง](../examples/cross_windows/README.md#ติดตั้ง-wheel-ชุด-numpy-แบบออฟไลน์)
 - Editor เก็บชื่อโมเดลและชุดไลบรารีที่ผู้ใช้เปลี่ยนไว้ก่อนเปิดตัวอย่าง และคืนชุดพื้นฐานให้ร่างสำรองเก่าที่ไม่มีฟิลด์ชุดไลบรารี เมื่อ compiler หา Rayon ในชุดอื่นไม่เจอ หน้าเว็บแนะนำชุดที่ต้องเลือก หากเซสชันเปลี่ยนระหว่างเปิดแท็บ Build และ History จะแจ้งให้เก็บร่างแล้วรีเฟรช [ชุดทดสอบหน้าเว็บ](../web/tests/workspace.spec.ts)
 
@@ -21,14 +23,14 @@
 ## Phase 5 — สรุปยอดจาก CSV
 
 - ชุด `csv-v1` เพิ่ม crate `csv 1.4.0` พร้อม Cargo.lock สำหรับชุดนี้และใช้ PyO3 เหมือนชุดพื้นฐาน ไม่มี Python dependency เพิ่ม ตัวอย่าง `totals_by_category` รับข้อความหัวตาราง `category,amount` แล้วสรุปยอดจำนวนเต็มตามกลุ่ม พร้อมรองรับฟิลด์ที่มี comma, quote และ newline [ตัวอย่าง Rust](../examples/rust2wheel/csv_category_totals.rs) · [ข้อมูลตัวอย่าง](../examples/rust2wheel/category_amounts.csv) · [คู่มือ](../examples/cross_windows/README.md#สรุปยอดจาก-csv-ด้วย-rust)
-- หลัง migration ของ NumPy ให้ใช้ [migration เปิดชุด CSV](../supabase/migrations/20261205033504_allow_csv_library_set.sql) ก่อน deploy การตรวจ production ยังรอสิทธิ์ Supabase เพราะ MCP ต่ออายุ OAuth ไม่สำเร็จ
+- [Migration เปิดชุด CSV](../supabase/migrations/20261205033504_allow_csv_library_set.sql) ขึ้น production แล้วหลัง migration ของ NumPy
 - Playwright บน Edge ผ่าน 17 กรณี รวมเปิด History แล้ว Build ซ้ำด้วยชุด CSV ชุดทดสอบ API ผ่าน 10 กรณี และกรณี Build, ดาวน์โหลด, ตรวจ metadata, ติดตั้งออฟไลน์ และเรียก CSV บน CPython 3.10.20 กับ 3.14.6 ผ่าน ตัวอย่างให้ผลตรงกับ Python `csv.DictReader` และรายงานข้อผิดพลาดสำหรับหัวตารางผิด, ฟิลด์ไม่ครบ, ยอดไม่ใช่จำนวนเต็ม และยอดรวมเกินช่วง PostgreSQL ในเครื่องยืนยันว่าทั้งสี่ชุดยังอยู่และบัญชีอื่นอ่านรายการไม่ได้
 - wheel ตัวอย่างที่ cross-build จาก Dockerfile เดียวกับ Railway ติดตั้งด้วย `pip --no-index --no-deps` และผ่านการตรวจเทียบผลทั้ง CPython 3.10.20 และ 3.14.6 บน Windows x64 ค่า SHA-256 คือ `4c2f2fac553c1024d0d33c6d0eb3608d7164bcdfd5a60b9f124745529c571c9c` ชุดออฟไลน์ `build/phase5/csv-offline-win_amd64.zip` มี wheel และไฟล์ CSV ทดสอบ
 
 ## Phase 4 — NumPy และการติดตั้งออฟไลน์
 
 - ชุด `numpy-v1` ใช้ rust-numpy 0.27.1 กับ PyO3 0.27.2 และระบุ `numpy>=2.2.6,<3` ใน metadata ของ wheel ตัวอย่าง `sum_array` รองรับอาร์เรย์หนึ่งมิติ `float64` และ slice หน้าเว็บแสดงคำสั่งดาวน์โหลด dependency และติดตั้งออฟไลน์เมื่อ wheel พร้อม [ตัวอย่าง Rust](../examples/rust2wheel/numpy_array_sum.rs) · [คู่มือออฟไลน์](../examples/cross_windows/README.md#ติดตั้ง-wheel-ชุด-numpy-แบบออฟไลน์)
-- Playwright บน Edge ผ่าน 16 กรณี สำหรับ Supabase ให้ใช้ [migration เพิ่มคอลัมน์](../supabase/migrations/20261205023224_add_source_revision_library_set.sql) ก่อน [migration เปิดชุด NumPy](../supabase/migrations/20261205030601_allow_numpy_library_set.sql) ผลทดสอบ PostgreSQL ในเครื่องยืนยันว่า Rayon เดิมยังอยู่, NumPy ใช้ได้กับ Rust และ RLS ยังแยกบัญชี การตรวจ production ผ่าน MCP ยังติด OAuth refresh และยังไม่ได้ deploy
+- Playwright บน Edge ผ่าน 16 กรณี สำหรับ Supabase ให้ใช้ [migration เพิ่มคอลัมน์](../supabase/migrations/20261205023224_add_source_revision_library_set.sql) ก่อน [migration เปิดชุด NumPy](../supabase/migrations/20261205030601_allow_numpy_library_set.sql) ผลทดสอบ PostgreSQL ในเครื่องยืนยันว่า Rayon เดิมยังอยู่, NumPy ใช้ได้กับ Rust และ RLS ยังแยกบัญชี สถานะ deploy ล่าสุดอยู่ในหัวข้อ Production ด้านบน
 - wheel ตัวอย่างที่ cross-build บน Linux Docker ในเครื่องติดตั้งด้วย `pip --no-index --find-links` ใน virtualenv ใหม่บน Windows x64 ได้ทั้ง CPython 3.10.20 กับ NumPy 2.2.6 และ CPython 3.14.6 กับ NumPy 2.5.5 ผลตรงกับ NumPy ทั้งอาร์เรย์ปกติ, stride บวก, stride ลบ และอาร์เรย์ว่าง ตัวอย่างปฏิเสธ `int64` ด้วย `TypeError`
 - สร้าง wheel ซ้ำด้วย Dockerfile เดียวกับ Railway ผ่านบน Rust 1.90 ในเครื่อง และตรวจเรียกตัวอย่างซ้ำผ่านทั้งสอง runtime ค่า SHA-256 คือ `5e651439460e7b778531032e13200b0b309da402689e12282bb7d027ff4166d3` ชุดออฟไลน์อยู่ที่ `build/phase4/numpy-offline-win_amd64.zip` มี wheel ตัวอย่างและ NumPy ของทั้งสองรุ่น ส่วน pytest ผ่าน 12 กรณีในเส้นทาง API และ Rust wheel
 
