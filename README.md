@@ -119,13 +119,21 @@ $baseUrl = 'http://127.0.0.1:8766'
 if ('rust' -notin (Invoke-RestMethod "$baseUrl/api/target").languages) {
     throw 'Restart web/server.py from the Phase 3 checkout to enable Rust builds.'
 }
+$wheelTerms = Invoke-RestMethod "$baseUrl/api/terms/acceptance" -SessionVariable wheelSession
+if ($wheelTerms.required -ne $false -and $null -eq $wheelTerms.acceptedAt) {
+    $confirmation = Read-Host "Review $baseUrl/terms/$($wheelTerms.version)/th/ and enter YES to accept"
+    if ($confirmation -cne 'YES') { throw 'Terms were not accepted. No build was submitted.' }
+    $acceptanceBody = @{ version = $wheelTerms.version } | ConvertTo-Json
+    Invoke-RestMethod "$baseUrl/api/terms/acceptance" -Method Post -WebSession $wheelSession -Body $acceptanceBody -ContentType 'application/json' | Out-Null
+}
 $requestBody = @{
     id = [guid]::NewGuid().ToString('N')
     language = 'rust'
     module = 'math_native'
     source = Get-Content -Raw -Encoding utf8 examples/rust2wheel/add.rs
+    termsVersion = $wheelTerms.version
 } | ConvertTo-Json
-$job = Invoke-RestMethod "$baseUrl/api/jobs" -Method Post -SessionVariable wheelSession -Body ([Text.Encoding]::UTF8.GetBytes($requestBody)) -ContentType 'application/json'
+$job = Invoke-RestMethod "$baseUrl/api/jobs" -Method Post -WebSession $wheelSession -Body ([Text.Encoding]::UTF8.GetBytes($requestBody)) -ContentType 'application/json'
 $jobUrl = "$baseUrl/api/jobs/$($job.id)"
 while ($job.status -in 'queued', 'checking', 'building') {
     Start-Sleep -Seconds 1
@@ -138,7 +146,7 @@ if ($job.status -eq 'ready') {
 }
 ~~~
 
-`POST /api/jobs` และ `POST /api/history` รับ `language` เป็น `python` หรือ `rust` ค่าเริ่มต้นสำหรับคำขอและข้อมูลเดิมคือ `python` การอ่านงานและดาวน์โหลดใช้ session เดียวกับตอนส่งงาน ตำแหน่งข้อผิดพลาดของซอร์สเริ่มนับบรรทัดและคอลัมน์ที่ 1
+`POST /api/jobs` และ `POST /api/history` รับ `language` เป็น `python` หรือ `rust` ค่าเริ่มต้นสำหรับคำขอและข้อมูลเดิมคือ `python` เมื่อ `GET /api/terms/acceptance` ไม่ได้ส่ง `required: false` การส่ง Build ต้องระบุ `termsVersion` ที่ตรงกับฉบับปัจจุบันและมีบันทึกการยอมรับ การยอมรับ การอ่านงาน และการดาวน์โหลดในตัวอย่างใช้ session เดียวกับตอนส่งงาน ตำแหน่งข้อผิดพลาดของซอร์สเริ่มนับบรรทัดและคอลัมน์ที่ 1
 
 Guest สร้างงานจากหน้าแรกได้ทีละงาน ระบบเก็บ source ที่ส่งมา 24 ชั่วโมงนับจากส่งงาน และให้ดาวน์โหลด wheel 24 ชั่วโมงนับจาก build สำเร็จ ระบบแสดงเวลาหมดอายุและ SHA-256 ที่หน้าผลลัพธ์ สมาชิกบันทึก source เป็นรุ่น เปิดใน editor สร้าง wheel ใหม่ หรือลบรุ่นที่เลือกได้ บัญชี Google และ GitHub แยกกันตามรหัสผู้ใช้ของแต่ละบริการ
 

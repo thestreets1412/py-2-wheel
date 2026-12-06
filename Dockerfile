@@ -26,6 +26,6 @@ COPY examples/rust2wheel examples/rust2wheel
 COPY examples/inspector.py examples/inspector.py
 COPY src src
 RUN pip install --no-cache-dir '.[web]'
-COPY web/server.py web/workspace.py web/supabase_account.py web/
+COPY web/server.py web/workspace.py web/supabase_account.py web/terms-version.txt web/
 COPY --from=ui /ui/web/dist web/dist
 CMD ["python", "web/server.py"]

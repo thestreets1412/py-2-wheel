@@ -33,6 +33,7 @@ from workspace import DAY, GuestLimit, JobConflict, RunnerBusy, Workspace
 ASSETS = Path(__file__).resolve().parent / "dist"
 TARGET = f"CPython {WHEEL_PYTHON_MIN}+ (GIL) · {sysconfig.get_platform()} · abi3"
 SOURCE_LANGUAGES = ("python", "rust")
+TERMS_VERSION = Path(__file__).with_name("terms-version.txt").read_text(encoding="utf-8").strip()
 PROVIDERS = {
     "google": dict(server_metadata_url="https://accounts.google.com/.well-known/openid-configuration",
                    client_kwargs={"scope": "openid profile", "code_challenge_method": "S256", "default_timeout": 15}),
@@ -98,7 +99,7 @@ def create_app(store, port, public_host=None):
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             if request.headers.get("Origin") not in (None, origin) or not request.is_json:
                 abort(403)
-        if request.endpoint in (None, "index", "typed_python_guide", "robots", "sitemap", "asset", "target"):
+        if request.endpoint in (None, "index", "typed_python_guide", "current_terms", "terms", "robots", "sitemap", "asset", "target"):
             return
         with store.db() as db:
             row = db.execute("SELECT * FROM sessions WHERE id=? AND expires>?",
@@ -140,10 +141,12 @@ def create_app(store, port, public_host=None):
             if not sid:
                 sid = new_session(db)
             g.owner = g.account or ("guest:" + sid)
-            g.draft_scope = hashlib.sha256(sid.encode()).hexdigest() if supabase else None
-        if supabase and request.endpoint in {"submit", "history", "revision", "logout"} and (
-                request.method not in ("GET", "HEAD", "OPTIONS")
-                and request.headers.get("X-Py2wheel-Draft-Scope") != g.draft_scope):
+            g.draft_scope = hashlib.sha256(sid.encode()).hexdigest()
+        scope = request.headers.get("X-Py2wheel-Draft-Scope")
+        writing = request.method not in ("GET", "HEAD", "OPTIONS")
+        scoped_write = writing and request.endpoint in {"submit", "history", "revision", "logout", "terms_acceptance"}
+        scoped_read = request.endpoint == "terms_acceptance" and scope is not None
+        if scope != g.draft_scope and (scoped_read or (scoped_write and (supabase or scope is not None))):
             return jsonify(error="session_changed"), 409
 
     @app.after_request
@@ -167,6 +170,18 @@ def create_app(store, port, public_host=None):
     @app.get("/guides/typed-python-to-windows-wheel/")
     def typed_python_guide():
         return send_from_directory(ASSETS, "guides/typed-python-to-windows-wheel/index.html")
+
+    @app.get("/terms/", defaults={"language": ""})
+    @app.get("/terms/th/", defaults={"language": "th/"})
+    def current_terms(language):
+        return redirect(f"/terms/{TERMS_VERSION}/{language}")
+
+    @app.get("/terms/<version>/", defaults={"language": ""})
+    @app.get("/terms/<version>/th/", defaults={"language": "th/"})
+    def terms(version, language):
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,31}", version):
+            abort(404)
+        return send_from_directory(ASSETS, f"terms/{version}/{language}index.html")
 
     @app.get("/robots.txt")
     def robots():
@@ -194,7 +209,29 @@ def create_app(store, port, public_host=None):
     def account():
         if supabase:
             return jsonify(user=g.label, providers=supabase.providers, draftScope=g.draft_scope)
-        return jsonify(user=g.label, providers=[p for p in PROVIDERS if oauth.create_client(p)])
+        return jsonify(user=g.label, providers=[p for p in PROVIDERS if oauth.create_client(p)], sessionScope=g.draft_scope)
+
+    def terms_subject():
+        return hmac.new(store.secret.encode(), f"terms:{g.owner}".encode(), hashlib.sha256).hexdigest()
+
+    def requires_terms():
+        return not public_host or not TERMS_VERSION.startswith("draft-")
+
+    @app.route("/api/terms/acceptance", methods=["GET", "POST"])
+    def terms_acceptance():
+        if not requires_terms():
+            if request.method == "POST":
+                return jsonify(error="terms_not_active"), 409
+            return jsonify(version=TERMS_VERSION, acceptedAt=None, required=False)
+        if request.method == "POST":
+            data = request.get_json()
+            if not isinstance(data, dict):
+                abort(400)
+            if data.get("version") != TERMS_VERSION:
+                return jsonify(error="terms_required", version=TERMS_VERSION), 409
+        guest = not g.account if request.method == "POST" else None
+        accepted_at = store.terms_acceptance(terms_subject(), TERMS_VERSION, record_guest=guest)
+        return jsonify(version=TERMS_VERSION, acceptedAt=accepted_at)
 
     @app.get("/auth/<provider>")
     def login(provider):
@@ -337,6 +374,9 @@ def create_app(store, port, public_host=None):
     @app.post("/api/jobs")
     def submit():
         data = draft()
+        if requires_terms() and (data.get("termsVersion") != TERMS_VERSION
+                or store.terms_acceptance(terms_subject(), TERMS_VERSION) is None):
+            return jsonify(error="terms_required", version=TERMS_VERSION), 409
         trial = not g.account
         if trial and not guest_storage_available():
             return jsonify(error="guest_unavailable"), 503
@@ -510,7 +550,8 @@ def runner_lock(path):
 
 
 def main():
-    if not (ASSETS / "index.html").is_file():
+    required_pages = ("index.html", f"terms/{TERMS_VERSION}/index.html", f"terms/{TERMS_VERSION}/th/index.html")
+    if not all((ASSETS / page).is_file() for page in required_pages):
         raise SystemExit("Build the UI first with npm --prefix web run build")
     root = Path(os.getenv("PY2WHEEL_DATA_DIR") or os.getenv("RAILWAY_VOLUME_MOUNT_PATH") or Path(os.getenv("LOCALAPPDATA", Path.home())) / "Py2Wheel")
     root.mkdir(parents=True, exist_ok=True)

@@ -5,13 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#101216" />
     <meta name="google-site-verification" content="7fWVQ2yH8CjB5B4OOdSZ5DU_MVMXJXroeZwPy_fDPY8" />
-    <script>
-      try {
-        if (localStorage.getItem("rustpy2wheel-theme") === "light") {
-          document.documentElement.dataset.theme = "light";
-        }
-      } catch { /* Use dark when browser storage is unavailable. */ }
-    </script>
+    <script src="/assets/theme.js"></script>
     <link rel="icon" type="image/png" sizes="16x16" href="/assets/minidisc-16.png" />
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/minidisc-32.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/assets/minidisc-180.png" />
@@ -26,15 +20,23 @@
           <div class="intro-copy">
             <h1>Python wheels for <em>Windows x64</em></h1>
             <p>Build a .whl from a built-in typed Python or Rust example, then install it with pip on Windows.</p>
-            <a class="primary intro-action" href="#workspace">Try an example build</a>
+            <a class="primary intro-action" href="#build-example">Choose an example</a>
             <a class="intro-guide" href="/guides/typed-python-to-windows-wheel/">Follow the typed Python tutorial</a>
           </div>
           <div class="disc-art" aria-hidden="true"></div>
         </section>
         <div id="workspace">
-          <noscript>Enable JavaScript to load an example and build a wheel.</noscript>
+          <div id="build-example">
+            <noscript>Enable JavaScript to load an example and build a wheel.</noscript>
+          </div>
         </div>
       </main>
+      <footer class="site-footer">
+        <div class="footer-links">
+          <a href="/terms/">Terms of Use</a>
+          <a href="/terms/th/" lang="th">ข้อกำหนดการใช้งาน</a>
+        </div>
+      </footer>
     </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

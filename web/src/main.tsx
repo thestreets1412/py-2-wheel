@@ -1,11 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createRoot } from "react-dom/client";
 import { copy, type Language, type Notice, type SourceLanguage as Mode } from "./copy";
 import { indent } from "./indent";
-import { CORE_LIBRARY_SET, CSV_LIBRARY_SET, History, NUMPY_LIBRARY_SET, RAYON_LIBRARY_SET, type HistoryDraft } from "./History";
-import { mutationHeaders, setDraftScope, usesSupabaseAccounts } from "./account";
+import { CORE_LIBRARY_SET, CSV_LIBRARY_SET, History, NUMPY_LIBRARY_SET, RAYON_LIBRARY_SET, type Account, type HistoryDraft } from "./History";
+import { draftStorageAvailable, mutationHeaders, setDraftScope, usesSupabaseAccounts } from "./account";
 import { ThemeSwitch } from "./ThemeSwitch";
-import { SourceInk, CodeSample } from "./SourceInk";
+import { SourceInk } from "./SourceInk";
+import { CopyCommand } from "./CopyCommand";
 import { GuideReference } from "./GuideReference";
 import { GuideLessons } from "./GuideLessons";
 
@@ -41,29 +42,30 @@ const csvExample = { ...rustInitial, source: csvSource.trimEnd(), name: "csv_cat
 type SavedDraft = Partial<typeof initial> & { until?: number; beforeSample?: Partial<typeof initial> | null };
 const unsavedDrafts = new Map<string, SavedDraft>();
 
+function comparableSource(source: string) {
+  return source.replace(/\r\n/g, "\n").trim();
+}
+
 function draftKey(mode: Mode) {
   return mode === "rust" ? "rustpy2wheel-rust-draft" : "workspace";
 }
 
 function readDraft(key: string): SavedDraft {
   try {
-    const saved = unsavedDrafts.get(key) ?? JSON.parse(sessionStorage.getItem(key) || "{}") ?? {};
+    const cached = unsavedDrafts.get(key);
+    const saved = cached ?? (draftStorageAvailable ? JSON.parse(sessionStorage.getItem(key) || "{}") : {}) ?? {};
     return saved.until && saved.until <= Date.now() ? {} : saved;
   } catch {
     return {};
   }
 }
-function restore(saved: Partial<typeof initial>, initial: typeof rustInitial) {
-  return {
-    source: saved.source ?? initial.source,
-    file: saved.file ?? initial.file,
-    name: saved.name ?? initial.name,
-    wheelVersion: saved.wheelVersion ?? "0.1.0",
-    modelName: saved.modelName ?? "",
-    librarySet: saved.librarySet ?? CORE_LIBRARY_SET,
-    retryId: saved.retryId ?? "",
-    jobId: saved.jobId ?? "",
-  };
+function restore(saved: Partial<typeof initial>, seed: typeof initial) {
+  const draft = { ...seed };
+  for (const key of Object.keys(seed) as (keyof typeof seed)[]) {
+    const value = saved[key];
+    if (typeof value === "string") draft[key] = value;
+  }
+  return draft;
 }
 type Job = {
   id: string;
@@ -120,6 +122,8 @@ function Guide({ mode, language }: { mode: Mode; language: Language }) {
     ...(mode === "rust" ? [["rust-libraries", th ? "เลือกชุดไลบรารี" : "Choosing a library set"]] : []),
     ["reference", referenceLabel],
   ];
+  const contentsLabel = th ? "สารบัญ" : "Contents";
+  const [contentsExpanded, setContentsExpanded] = useState(false);
   const [currentTopic, setCurrentTopic] = useState("workspace-tools");
   useEffect(() => {
     const chapters = document.querySelectorAll<HTMLElement>(".guide-article .lesson, #reference");
@@ -144,11 +148,17 @@ function Guide({ mode, language }: { mode: Mode; language: Language }) {
   }, [mode, language]);
   return (
     <div className="guide-layout">
-      <aside className="guide-contents">
-        <h2>{th ? "สารบัญ" : "Contents"}</h2>
-        {topics.map(([id, label]) => <a className="chapter-link" key={id} href={"#" + id} aria-current={currentTopic === id ? "location" : undefined}>{label}</a>)}
-        <a className="builder-link" href="/#workspace">{th ? "← เปิดพื้นที่ทำงาน" : "← Open workspace"}</a>
-      </aside>
+      <nav className="guide-contents" aria-label={contentsLabel}>
+        <h2>{contentsLabel}</h2>
+        <button className="guide-contents-toggle" type="button" aria-controls="guide-chapters"
+          aria-expanded={contentsExpanded} onClick={() => setContentsExpanded(expanded => !expanded)}>
+          {contentsLabel} · {topics.length} {th ? "หัวข้อ" : "topics"}
+        </button>
+        <div id="guide-chapters" data-expanded={contentsExpanded}>
+          {topics.map(([id, label]) => <a className="chapter-link" key={id} href={"#" + id} aria-current={currentTopic === id ? "location" : undefined}>{label}</a>)}
+          <a className="builder-link" href="/#workspace">{th ? "← เปิดพื้นที่ทำงาน" : "← Open workspace"}</a>
+        </div>
+      </nav>
       <article className="guide-article">
       <GuideLessons language={language} mode={mode} fn={mode === "rust" ? rustInitial : initial} cls={classExample(mode)} />
       {mode === "rust" && <section id="rust-libraries" className="lesson">
@@ -167,20 +177,76 @@ function Guide({ mode, language }: { mode: Mode; language: Language }) {
   );
 }
 
-function App({ guest = false }: { guest?: boolean }) {
+type TermsStatus = { version: string; acceptedAt: number | null; required?: boolean };
+
+function App({ account = { user: null, providers: [] } }: { account?: Account }) {
   const guidePage = new URLSearchParams(location.search).get("page") === "guide";
   const [language, setLanguage] = useState(preferredLanguage);
+  const [terms, setTerms] = useState<TermsStatus | null>();
+  const [termsRefresh, setTermsRefresh] = useState(0);
+  const [confirmingTerms, setConfirmingTerms] = useState(false);
+  const [termsError, setTermsError] = useState<"termsSaveFailed" | "sessionChanged" | "termsRequired" | null>(null);
+  function refreshTerms() {
+    setTerms(undefined);
+    setTermsError(null);
+    setTermsRefresh(current => current + 1);
+  }
+  useEffect(() => {
+    if (guidePage) return;
+    const controller = new AbortController();
+    fetch("/api/terms/acceptance", { signal: controller.signal, headers: mutationHeaders() })
+      .then(async response => {
+        if (response.status === 409 && !controller.signal.aborted) setTermsError("sessionChanged");
+        if (!response.ok) throw Error(String(response.status));
+        const status: TermsStatus = await response.json();
+        if (!controller.signal.aborted) setTerms(status);
+      })
+      .catch(() => { if (!controller.signal.aborted) setTerms(null); });
+    return () => controller.abort();
+  }, [guidePage, termsRefresh]);
+  async function confirmTerms() {
+    if (!terms || terms.required === false || terms.acceptedAt !== null || confirmingTerms) return;
+    setConfirmingTerms(true);
+    setTermsError(null);
+    try {
+      const response = await fetch("/api/terms/acceptance", {
+        method: "POST", headers: mutationHeaders(), body: JSON.stringify({ version: terms.version }),
+      });
+      if (response.status === 409) {
+        const { error } = await response.json();
+        if (error === "terms_not_active") {
+          refreshTerms();
+        } else if (error === "terms_required") {
+          refreshTerms();
+          setTermsError("termsRequired");
+        }
+        else {
+          setTerms(null);
+          setTermsError("sessionChanged");
+        }
+      } else if (response.ok) {
+        setTerms(await response.json());
+      } else throw Error(String(response.status));
+    } catch {
+      setTermsError("termsSaveFailed");
+    } finally {
+      setConfirmingTerms(false);
+    }
+  }
   const [sending, setSending] = useState(false);
   const [editorHeight, setEditorHeight] = useState(320);
   const navbar = useRef<HTMLElement>(null);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const focusReopenedDraft = useRef(false);
   useLayoutEffect(() => {
     const header = navbar.current;
     if (!header) return;
     const root = document.documentElement;
     const measure = () => root.style.setProperty("--navbar-height", header.offsetHeight + "px");
     measure();
-    if (!guidePage && location.hash === "#workspace") {
-      document.getElementById("workspace")?.scrollIntoView();
+    const entry = location.hash.slice(1);
+    if (!guidePage && (entry === "workspace" || entry === "build-example")) {
+      document.getElementById(entry)?.scrollIntoView();
     }
     const observer = new ResizeObserver(measure);
     observer.observe(header);
@@ -196,6 +262,11 @@ function App({ guest = false }: { guest?: boolean }) {
     try { return sessionStorage.getItem("rustpy2wheel-mode") === "rust" ? "rust" : "python"; }
     catch { return "python"; }
   });
+  useLayoutEffect(() => {
+    if (!focusReopenedDraft.current) return;
+    focusReopenedDraft.current = false;
+    editor.current?.focus();
+  }, [mode]);
   function selectMode(value: Mode) {
     setMode(value);
     if (guidePage) history.replaceState(null, "", "?page=guide&mode=" + value);
@@ -257,7 +328,9 @@ function App({ guest = false }: { guest?: boolean }) {
           <div className="intro-copy">
             <h1>{text.introTitle} <em>Windows x64</em></h1>
             <p>{text.tagline}</p>
-            <a className="primary intro-action" href="#workspace">{text.tryExample}</a>
+            <a className="primary intro-action" href="#build-example" onClick={() => {
+              document.getElementById("build-example")?.focus({ preventScroll: true });
+            }}>{text.tryExample}</a>
             <a className="intro-guide" href="/guides/typed-python-to-windows-wheel/">{text.typedPythonTutorial}</a>
           </div>
           <div className="disc-art" aria-hidden="true" />
@@ -270,10 +343,13 @@ function App({ guest = false }: { guest?: boolean }) {
           ))}
         </div>
         {guidePage ? <Guide mode={mode} language={language} /> :
-          <Workspace guest={guest} key={mode} mode={mode} language={language} sending={sending} setSending={setSending}
-            editorHeight={editorHeight} setEditorHeight={setEditorHeight}
+          <Workspace account={account} key={mode} mode={mode} language={language} sending={sending} setSending={setSending}
+            terms={terms} confirmTerms={confirmTerms} confirmingTerms={confirmingTerms}
+            termsError={termsError} refreshTerms={refreshTerms}
+            editor={editor} editorHeight={editorHeight} setEditorHeight={setEditorHeight}
             openInMode={(draft, value) => {
               unsavedDrafts.set(draftKey(value), { ...draft, until: Date.now() + 86400000 });
+              focusReopenedDraft.current = true;
               selectMode(value);
             }} />}
       </main>
@@ -283,15 +359,22 @@ function App({ guest = false }: { guest?: boolean }) {
           <p>Systems engineer interested in computer vision, machine learning, and deep learning.</p>
           <p>I built rustpy2wheel to make wheels for Windows PCs where users lack permission to install Rust.</p>
         </div>
-        <a className="repository-link" href="https://github.com/thestreets1412/py-2-wheel">
-          GitHub repository <span aria-hidden="true">↗</span>
-        </a>
+        <div className="footer-links">
+          <a href="/terms/">Terms of Use</a>
+          <a href="/terms/th/" lang="th">ข้อกำหนดการใช้งาน</a>
+          <a className="repository-link" href="https://github.com/thestreets1412/py-2-wheel">
+            GitHub repository <span aria-hidden="true">↗</span>
+          </a>
+        </div>
       </footer>
   </>);
 }
 
-function Workspace({ guest, mode, language, sending, setSending, editorHeight, setEditorHeight, openInMode }: {
-  guest: boolean; mode: Mode; language: Language; sending: boolean; setSending: (value: boolean) => void;
+function Workspace({ account, mode, language, sending, setSending, terms, confirmTerms, confirmingTerms, termsError, refreshTerms, editor, editorHeight, setEditorHeight, openInMode }: {
+  account: Account; mode: Mode; language: Language; sending: boolean; setSending: (value: boolean) => void;
+  terms: TermsStatus | null | undefined; confirmTerms: () => void; confirmingTerms: boolean;
+  termsError: "termsSaveFailed" | "sessionChanged" | "termsRequired" | null; refreshTerms: () => void;
+  editor: RefObject<HTMLTextAreaElement | null>;
   editorHeight: number; setEditorHeight: (value: number) => void;
   openInMode: (draft: HistoryDraft, mode: Mode) => void;
 }) {
@@ -300,6 +383,7 @@ function Workspace({ guest, mode, language, sending, setSending, editorHeight, s
     setEditorHeight(Math.min(MAX_EDITOR_HEIGHT, Math.max(MIN_EDITOR_HEIGHT, height)));
   }
   const rust = mode === "rust";
+  const guest = !account.user;
   const base = copy[language];
   const text = rust ? {
     ...base, ...base.rust,
@@ -308,23 +392,62 @@ function Workspace({ guest, mode, language, sending, setSending, editorHeight, s
   } : base;
   const seed = rust ? rustInitial : initial;
   const classSeed = classExample(mode);
-  const examples: [string, typeof initial][] = [[text.functionExample, seed], [text.classExample, classSeed]];
-  if (rust) examples.push([base.rust.rayonExample, rayonExample], [base.rust.numpyExample, numpyExample], [base.rust.csvExample, csvExample]);
-  const [previewClass, setPreviewClass] = useState(false);
-  const preview = previewClass ? classSeed : seed;
+  const th = language === "th";
+  const examples: [label: string, draft: typeof initial, description: string, call: string][] = [
+    [text.functionExample, seed, rust
+      ? (th ? "รับจำนวนเต็มสองตัวและคืนผลบวก" : "Takes two integers and returns their sum.")
+      : (th ? "รับรายการคะแนนและเกณฑ์ แล้วคืนจำนวนคะแนนที่ถึงเกณฑ์" : "Takes a list of scores and a cutoff, and returns the number of scores that meet it."),
+    rust ? "print(native.add(2, 3))" : "print(native.count_defects([0.1, 0.85, 0.9, 0.2, 0.95], 0.8))"],
+    [text.classExample, classSeed,
+      th ? "สร้าง Inspector พร้อมเกณฑ์ แล้วใช้ตรวจว่าคะแนนถึงเกณฑ์หรือไม่" : "Creates an Inspector with a cutoff and returns whether a score meets it.",
+      "print(native.Inspector(0.8).is_defect(0.9))"],
+  ];
+  if (rust) examples.push(
+    [base.rust.rayonExample, rayonExample,
+      th ? "รับข้อความและคำค้น แล้วคืนจำนวนบรรทัดที่มีคำค้น โดยใช้ Rayon" : "Takes text and a search string, then counts matching lines in parallel with Rayon.",
+      "print(native.count_matching_lines('ok\\nerror\\nerror', 'error'))"],
+    [base.rust.numpyExample, numpyExample,
+      th ? "รับอาร์เรย์ NumPy ชนิด float64 หนึ่งมิติและคืนผลรวม" : "Takes a one-dimensional NumPy float64 array and returns its sum.",
+      "import numpy as np; print(native.sum_array(np.array([1.0, 2.0, 3.0])))"],
+    [base.rust.csvExample, csvExample,
+      th ? "รับข้อความ CSV ที่มีคอลัมน์ category และ amount แล้วคืนยอดจำนวนเต็มแยกตามหมวดหมู่" : "Takes CSV text with category and amount columns, then returns integer totals by category.",
+      "print(native.totals_by_category('category,amount\\nParts,5\\nParts,7'))"],
+  );
   const storageKey = draftKey(mode);
   const [draft, setDraft] = useState(() => restore(readDraft(storageKey), seed));
   const [beforeSample, setBeforeSample] = useState(() => {
     const backup = readDraft(storageKey).beforeSample;
-    return backup ? restore(backup, seed) : null;
+    return backup && typeof backup.source === "string" ? restore(backup, seed) : null;
   });
   const [target, setTarget] = useState<Target | null>();
+  const [targetAttempt, setTargetAttempt] = useState(0);
+  const source = comparableSource(draft.source);
+  const sourceExample = examples.find(([, example]) => source === comparableSource(example.source));
+  const selectedExample = examples.findIndex(([, example]) => source === comparableSource(example.source)
+    && draft.librarySet === example.librarySet);
+  const exampleRequired = !!target?.trialExamplesOnly && !sourceExample;
+  const trialUnavailable = guest && target?.guestBuildAvailable === false;
+  const libraryLabels: Record<string, string> = {
+    [CORE_LIBRARY_SET]: base.rust.coreSet,
+    [RAYON_LIBRARY_SET]: base.rust.rayonSet,
+    [NUMPY_LIBRARY_SET]: base.rust.numpySet,
+    [CSV_LIBRARY_SET]: base.rust.csvSet,
+  };
   // Runners that predate language negotiation accept Python only.
   const supported = !!target && (target.languages ?? ["python"]).includes(mode);
   const [job, setJob] = useState<Job | null>(null);
+  const resultModule = job?.module ?? draft.name;
+  const error = job?.error ?? "";
+  const missingLibrary = rust && [
+    [RAYON_LIBRARY_SET, "rayon", base.rust.rayonRequired],
+    [NUMPY_LIBRARY_SET, "numpy", base.rust.numpyRequired],
+    [CSV_LIBRARY_SET, "csv", base.rust.csvRequired],
+  ].find(([library, crate]) => draft.librarySet !== library && new RegExp(
+    `(?:unresolved import|cannot find (?:module|crate)|undeclared crate or module|failed to resolve).*\\b${crate}\\b`,
+  ).test(error))?.[2];
+  const hasComprehensionError = !rust && /GeneratorExp|ListComp|SetComp|DictComp/.test(error);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [buildHistoryVersion, setBuildHistoryVersion] = useState(0);
-  const editor = useRef<HTMLTextAreaElement>(null);
   const leaveEditor = useRef(false);
   const numbers = useRef<HTMLPreElement>(null);
   const ink = useRef<HTMLPreElement>(null);
@@ -365,16 +488,19 @@ function Workspace({ guest, mode, language, sending, setSending, editorHeight, s
     const until = previous.source === draft.source && previous.until && previous.until > now
       ? previous.until : now + 86400000;
     const saved = { ...draft, until, beforeSample };
-    try {
-      sessionStorage.setItem(storageKey, JSON.stringify(saved));
-      unsavedDrafts.delete(storageKey);
-    } catch {
-      unsavedDrafts.set(storageKey, saved);
+    unsavedDrafts.set(storageKey, saved);
+    if (draftStorageAvailable) {
+      try {
+        sessionStorage.setItem(storageKey, JSON.stringify(saved));
+        unsavedDrafts.delete(storageKey);
+      } catch { /* Keep the in-memory draft when storage is full or blocked. */ }
     }
     const timer = setTimeout(
       () => {
         unsavedDrafts.delete(storageKey);
-        try { sessionStorage.removeItem(storageKey); } catch { /* Storage is optional. */ }
+        if (draftStorageAvailable) {
+          try { sessionStorage.removeItem(storageKey); } catch { /* Storage is optional. */ }
+        }
       },
       Math.max(0, until - Date.now()),
     );
@@ -390,7 +516,7 @@ function Workspace({ guest, mode, language, sending, setSending, editorHeight, s
       .then((item: Target) => setTarget(item))
       .catch(() => { if (!controller.signal.aborted) setTarget(null); });
     return () => controller.abort();
-  }, []);
+  }, [targetAttempt]);
   useEffect(() => {
     if (!draft.jobId || sending) return;
     let cancelled = false;
@@ -454,7 +580,8 @@ function Workspace({ guest, mode, language, sending, setSending, editorHeight, s
     edit(next);
   }
   async function submit() {
-    if (busy || !supported) return;
+    if (busy || !supported || exampleRequired || trialUnavailable || !terms
+        || (terms.required !== false && terms.acceptedAt === null)) return;
     if (!draft.source.trim()) {
       setNotice("emptySource");
       return;
@@ -469,7 +596,8 @@ function Workspace({ guest, mode, language, sending, setSending, editorHeight, s
         method: "POST",
         headers: mutationHeaders(),
         body: JSON.stringify({ id, module: draft.name, wheelVersion: draft.wheelVersion, modelName: draft.modelName,
-          source: draft.source, language: mode, librarySet: draft.librarySet ?? CORE_LIBRARY_SET }),
+          source: draft.source, language: mode, librarySet: draft.librarySet ?? CORE_LIBRARY_SET,
+          termsVersion: terms.required === false ? undefined : terms.version }),
       });
       if (!r.ok) {
         const error = (await r.json().catch(() => null))?.error;
@@ -477,7 +605,9 @@ function Workspace({ guest, mode, language, sending, setSending, editorHeight, s
         if ((r.status === 429 && error === "Too Many Requests") || error === "runner_busy_source_saved") setBuildHistoryVersion(version => version + 1);
         if (r.status >= 500 && !retry && error !== "guest_unavailable") throw Error();
         setDraft((d) => ({ ...d, jobId: "", retryId: retry ? id : "" }));
+        if (error === "terms_required") refreshTerms();
         const notice = ({
+          terms_required: "termsRequired",
           source_save_failed: "sourceSaveFailed",
           runner_busy_source_saved: "runnerBusySourceSaved",
           revision_rate_limit: "revisionRate",
@@ -518,7 +648,9 @@ function Workspace({ guest, mode, language, sending, setSending, editorHeight, s
     field.setSelectionRange(start, start + (chars[column - 1]?.length ?? 0));
   }
   const exampleMenu = (
-    <select aria-label={language === "th" ? "โหลดตัวอย่าง" : "Load example"} value="" disabled={busy}
+    <select id="build-example" aria-label={th ? "โหลดตัวอย่าง" : "Load example"}
+      value={selectedExample < 0 ? "" : selectedExample} disabled={busy}
+      aria-describedby={target?.trialExamplesOnly ? "example-restriction" : undefined}
       onChange={event => useExample(examples[Number(event.target.value)][1])}>
       <option value="" disabled>{language === "th" ? "โหลดตัวอย่าง…" : "Load example…"}</option>
       {examples.map(([label], index) => <option key={label} value={index}>{label}</option>)}
@@ -550,15 +682,72 @@ function Workspace({ guest, mode, language, sending, setSending, editorHeight, s
                   {base.rust.librarySet}
                   <select value={draft.librarySet ?? CORE_LIBRARY_SET} disabled={busy}
                     onChange={event => edit({ librarySet: event.target.value })}>
-                    <option value={CORE_LIBRARY_SET}>{base.rust.coreSet}</option>
-                    <option value={RAYON_LIBRARY_SET}>{base.rust.rayonSet}</option>
-                    <option value={NUMPY_LIBRARY_SET}>{base.rust.numpySet}</option>
-                    <option value={CSV_LIBRARY_SET}>{base.rust.csvSet}</option>
+                    {Object.entries(libraryLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                   </select>
                 </label>
                 {exampleMenu}
               </div>
             )}
+            {target?.trialExamplesOnly && <p id="example-restriction" className="example-restriction" aria-live="polite">
+              {exampleRequired
+                ? (th ? "ร่างนี้ยัง Build บนเว็บไม่ได้ เลือกตัวอย่างด้านบนเพื่อ Build แล้วกดคืนร่างเดิมเพื่อกลับมาแก้ต่อ" : "This draft cannot build on this host. Load an example above to build, then use Restore draft to return to your edits.")
+                : (th ? "ตอนนี้เว็บเปิดให้ Build เฉพาะซอร์สตัวอย่าง" : "This host builds built-in examples only.")}
+            </p>}
+            <div className="build-action">
+              <div>
+                <strong>{rust ? "Rust" : "Python"} · {sourceExample?.[0] ?? (th ? "ร่างของคุณ" : "Your draft")}{rust && ` · ${libraryLabels[draft.librarySet] ?? draft.librarySet}`}</strong>
+                <div className="build-target" role="status" aria-label={text.target}>
+                  {target?.target.replace(/win[-_]amd64/i, "Windows x64")
+                    ?? (target === null ? text.notices.runnerUnavailable : text.loadingTarget)}
+                  {target?.runner && <small> · {target.runner}</small>}
+                </div>
+                {target === null && <button type="button" onClick={() => {
+                  setTarget(undefined);
+                  setTargetAttempt(attempt => attempt + 1);
+                }}>{th ? "ลองโหลดข้อมูลเครื่อง Build อีกครั้ง" : "Retry build target"}</button>}
+                {guest && <p id="guest-build-note">
+                  {trialUnavailable ? text.notices.guestUnavailable : th
+                    ? "ทดลอง Build ได้ 1 ครั้งต่อเบราว์เซอร์และเครือข่าย รวมงานที่เข้าคิวแล้วคอมไพล์ไม่ผ่าน"
+                    : "One trial build per browser and network. Queued builds count even if compilation fails."}
+                  {" "}<a href="#private-history">{th ? "บัญชีและประวัติ" : "Account and history"}</a>
+                </p>}
+                <a href="#build-settings">{th ? "ตั้งค่าโมดูลและเวอร์ชัน" : "Module and version settings"}</a>
+                {job && <> · <a href="#build-result">{text.status[job.status]}</a></>}
+                <div className="build-terms">
+                  <p id="build-terms-note">{th
+                    ? "Build สำเร็จหมายถึงสร้างไฟล์ wheel ได้ ผลคำนวณอาจคลาดเคลื่อน ให้ทดสอบไฟล์ด้วยข้อมูลที่ทราบคำตอบก่อนใช้งานจริง"
+                    : "A successful build creates a wheel. Calculations can still be wrong. Test the downloaded wheel with known inputs and expected results before use."}</p>
+                  <a href={`${terms ? `/terms/${terms.version}/` : "/terms/"}${th ? "th/" : ""}`} target="_blank" rel="noopener">
+                    {terms?.required === false
+                      ? (th ? "อ่านร่างข้อกำหนดการใช้งาน (เปิดแท็บใหม่)" : "Read the draft Terms of Use (opens in a new tab)")
+                      : (th ? "อ่านข้อกำหนดการใช้งาน (เปิดแท็บใหม่)" : "Read the Terms of Use (opens in a new tab)")}
+                  </a>
+                  {terms?.required === false ? null : terms ? <>
+                    <label className="terms-confirmation">
+                      <input type="checkbox" form="build-settings" required checked={confirmingTerms || terms.acceptedAt !== null}
+                        disabled={confirmingTerms || terms.acceptedAt !== null}
+                        onChange={confirmTerms} aria-describedby="build-terms-note" />
+                      {th ? "ฉันยอมรับข้อกำหนดการใช้งาน" : "I accept the Terms of Use"}
+                    </label>
+                    {terms.acceptedAt !== null && <p role="status">{th ? `บันทึกการยอมรับฉบับ ${terms.version} แล้ว` : `Acceptance recorded for ${terms.version}.`}</p>}
+                    {confirmingTerms && <p role="status">{th ? "กำลังบันทึกการยอมรับ…" : "Recording acceptance…"}</p>}
+                    {termsError && terms.acceptedAt === null && <p role="alert">{text.notices[termsError]}</p>}
+                  </> : terms === null && termsError === "sessionChanged" ? <p role="alert">{text.notices.sessionChanged}</p>
+                  : terms === null ? <>
+                    <p role="alert">{th ? "ตรวจสถานะข้อกำหนดการใช้งานไม่สำเร็จ" : "Could not check your Terms of Use status."}</p>
+                    <button type="button" onClick={refreshTerms}>{th ? "ลองใหม่" : "Retry"}</button>
+                  </> : <p role="status">{th ? "กำลังตรวจสถานะข้อกำหนด…" : "Checking your terms status…"}</p>}
+                </div>
+              </div>
+              <button className="primary" type="submit" form="build-settings"
+                aria-describedby={["build-terms-note", guest && "guest-build-note", target?.trialExamplesOnly && "example-restriction"].filter(Boolean).join(" ")}
+                disabled={busy || !supported || exampleRequired || trialUnavailable || !terms || confirmingTerms}>
+                {busy ? text.busy : `${text.build} →`}
+              </button>
+            </div>
+            {target && !supported && <p role="alert">{text.unsupported(rust ? "Rust" : "Python")}</p>}
+            {notice && (notice !== "termsRequired" || terms?.acceptedAt == null) &&
+              <p role="alert">{text.notices[notice]}</p>}
             <div className="editor">
               <div className="toolbar">
                 <strong>
@@ -728,13 +917,7 @@ function Workspace({ guest, mode, language, sending, setSending, editorHeight, s
               <p className="sample">{text.example} <code>{'totals_by_category("category,amount\\nParts,5\\nParts,7")'}</code>{" "}
                 → <b>{'{"Parts": 12}'}</b></p>
             )}
-            {guest && <p className="sample">{target?.guestBuildAvailable === false ? text.notices.guestUnavailable : language === "th"
-              ? "ทดลอง Build ได้ 1 ครั้งต่อเบราว์เซอร์และเครือข่าย รวมงานที่คอมไพล์ไม่ผ่าน"
-              : "One trial build per browser and network, including builds that fail to compile."}
-              {" "}<a href="#private-history">{language === "th" ? "บัญชีและประวัติ" : "Account and history"}</a>
-            </p>}
-            {target?.trialExamplesOnly && <p>{language === "th" ? "เครื่องนี้เปิดให้ Build จากเมนูโหลดตัวอย่างเท่านั้น" : "This runner accepts built-in examples only."}</p>}
-            <form
+            <form id="build-settings"
               onSubmit={(e) => {
                 e.preventDefault();
                 submit();
@@ -760,19 +943,9 @@ function Workspace({ guest, mode, language, sending, setSending, editorHeight, s
                 <input required maxLength={64} disabled={busy} value={draft.wheelVersion} placeholder="1.2.0"
                   onChange={event => edit({ wheelVersion: event.target.value })} />
               </label>
-              <label>
-                {text.target}
-                <output>{target?.target ?? (target === null ? text.notices.runnerUnavailable : text.loadingTarget)}</output>
-                {target?.runner && <small>{target.runner}</small>}
-              </label>
-              <button className="primary" disabled={busy || !supported || (guest && target?.guestBuildAvailable === false)}>
-                {busy ? text.busy : `${text.build} →`}
-              </button>
             </form>
-            {target && !supported && <p role="alert">{text.unsupported(rust ? "Rust" : "Python")}</p>}
-            {notice && <p role="alert">{text.notices[notice]}</p>}
             {job && (
-              <section className="result" aria-live="polite">
+              <section id="build-result" className="result" aria-live="polite">
                 <h2>{text.status[job.status]}</h2>
                 {!["failed", "ready"].includes(job.status) && (
                   <div className="build-progress">
@@ -801,99 +974,88 @@ function Workspace({ guest, mode, language, sending, setSending, editorHeight, s
                     />
                   </div>
                 )}
-                {job.error && (
+                {job.status === "failed" && (
                   <>
-                    <p>
-                      {job.line && (
-                        <button
-                          onClick={() => locate(job.line!, job.column || 1)}
-                        >
-                          {text.position(job.line, job.column || 1)}
-                        </button>
-                      )}
-                    </p>
-                    <pre lang="en">{job.error}</pre>
-                    {rust && draft.librarySet !== RAYON_LIBRARY_SET
-                      && /(?:unresolved import|cannot find (?:module|crate)|undeclared crate or module|failed to resolve).*\brayon\b/.test(job.error)
-                      && <p>{base.rust.rayonRequired}</p>}
-                    {rust && draft.librarySet !== NUMPY_LIBRARY_SET
-                      && /(?:unresolved import|cannot find (?:module|crate)|undeclared crate or module|failed to resolve).*\bnumpy\b/.test(job.error)
-                      && <p>{base.rust.numpyRequired}</p>}
-                    {rust && draft.librarySet !== CSV_LIBRARY_SET
-                      && /(?:unresolved import|cannot find (?:module|crate)|undeclared crate or module|failed to resolve).*\bcsv\b/.test(job.error)
-                      && <p>{base.rust.csvRequired}</p>}
-                    {!rust && /GeneratorExp|ListComp|SetComp|DictComp/.test(
-                      job.error,
-                    ) ? (
+                    {missingLibrary ? <p>{missingLibrary}</p> : error && <p lang="en" className="error-summary">{error.trim().split(/\r?\n/, 1)[0]}</p>}
+                    <p>{th ? "ร่างยังอยู่ในตัวแก้ไข ตรวจสาเหตุแล้วกลับไปแก้ก่อนลอง Build อีกครั้ง" : "Your draft is still in the editor. Review the cause, then edit the source before trying again."}</p>
+                    <button onClick={() => job.line ? locate(job.line, job.column || 1) : editor.current?.focus()}>
+                      {job.line ? text.position(job.line, job.column || 1) : th ? "กลับไปแก้ซอร์ส" : "Edit source"}
+                    </button>
+                    {hasComprehensionError ? (
                       <p>
                         {text.comprehension}{" "}
                         <a href="?page=guide&mode=python#loops">{text.loopExample}</a>
                       </p>
                     ) : (
-                      <a href={"?page=guide&mode=" + mode + "#errors"}>{text.guideHelp} →</a>
+                      <p><a href={"?page=guide&mode=" + mode + "#errors"}>{text.guideHelp} →</a></p>
                     )}
+                    {error && <details>
+                      <summary>{th ? "รายละเอียดจากคอมไพเลอร์" : "Compiler details"}</summary>
+                      <pre lang="en">{error}</pre>
+                    </details>}
                   </>
                 )}
-                {job.status === "ready" && (
-                  <>
-                    <a
-                      className="download"
-                      download
-                      href={"/api/jobs/" + job.id + "/wheel"}
-                    >
-                      ↓ {job.filename}
-                    </a>
-                    <p>{job.target && <strong>{job.target} · </strong>}{text.install}</p>
-                    {job.expires && (
-                      <p>
-                        {language === "th" ? "ดาวน์โหลดได้ถึง" : "Download until"}{" "}
-                        {new Date(job.expires * 1000).toLocaleString(language)}
-                      </p>
-                    )}
-                    {job.sha256 && (
-                      <details>
-                        <summary>SHA-256</summary>
-                        <pre>{job.sha256}</pre>
-                      </details>
-                    )}
-                    <pre>
-                      {'python -m pip install --force-reinstall "./' +
-                        job.filename +
-                        '"\npython -c "import ' +
-                        job.module +
-                        "; print(" +
-                        job.module +
-                        '.__file__)"'}
-                    </pre>
-                    {(job.librarySet ?? draft.librarySet) === NUMPY_LIBRARY_SET && (
-                      <details open>
-                        <summary>{base.rust.numpyOffline}</summary>
-                        <p>{base.rust.numpyPrepare}</p>
-                        <pre>{`py -3.14 -m pip download --only-binary=:all: --dest wheelhouse "./${job.filename}"`}</pre>
-                        <p>{base.rust.numpyInstall}</p>
-                        <pre>{`py -3.14 -m pip install --force-reinstall --no-index --find-links=wheelhouse "./wheelhouse/${job.filename}"`}</pre>
-                      </details>
-                    )}
-                    {job.usage && (
-                      <div className="usage">
-                        <h3>
-                          {language === "th"
-                            ? "เรียกใช้ใน Python"
-                            : "Use in Python"}
-                        </h3>
-                        {!rust && <p>
-                          {language === "th"
-                            ? "เปลี่ยนค่าอาร์กิวเมนต์ตัวอย่างให้เหมาะกับโค้ดของคุณ"
-                            : "Replace the sample arguments with values appropriate for your code."}
-                        </p>}
-                        <pre>{rust && draft.source.trim() === rustInitial.source
-                          ? `from ${job.module} import add\nprint(add(2, 3))`
-                          : rust && draft.source.trim() === classSeed.source
-                          ? `from ${job.module} import Inspector\n\ninspector = Inspector.from_percent(80.0)\nprint(inspector.is_defect(0.9))\ninspector.set_threshold(0.95)\nprint(inspector.is_defect(0.9))\nprint(Inspector.valid_score(0.9))`
-                          : job.usage}</pre>
-                      </div>
-                    )}
-                  </>
+                {job.status === "ready" && job.filename && (
+                  <ol className="build-steps">
+                    <li>
+                      <h3>{th ? "ดาวน์โหลด wheel" : "Download the wheel"}</h3>
+                      <a
+                        className="download"
+                        download
+                        href={"/api/jobs/" + job.id + "/wheel"}
+                      >
+                        ↓ {job.filename}
+                      </a>
+                      {job.target && <p>{job.target}</p>}
+                      {job.expires && (
+                        <p>
+                          {language === "th" ? "ดาวน์โหลดได้ถึง" : "Download until"}{" "}
+                          {new Date(job.expires * 1000).toLocaleString(language)}
+                        </p>
+                      )}
+                      {job.sha256 && (
+                        <details>
+                          <summary>SHA-256</summary>
+                          <pre>{job.sha256}</pre>
+                        </details>
+                      )}
+                    </li>
+                    <li>
+                      <h3>{th ? "ติดตั้งด้วย pip" : "Install with pip"}</h3>
+                      <p>{text.install}</p>
+                      <CopyCommand language={language} label={th ? "คัดลอกคำสั่งติดตั้ง" : "Copy install command"}
+                        command={`python -m pip install --force-reinstall "./${job.filename}"`} />
+                      {(job.librarySet ?? draft.librarySet) === NUMPY_LIBRARY_SET && (
+                        <details open>
+                          <summary>{base.rust.numpyOffline}</summary>
+                          <p>{base.rust.numpyPrepare}</p>
+                          <CopyCommand language={language} label={th ? "คัดลอกคำสั่งเตรียม wheelhouse" : "Copy wheelhouse download command"}
+                            command={`py -3.14 -m pip download --only-binary=:all: --dest wheelhouse "./${job.filename}"`} />
+                          <p>{base.rust.numpyInstall}</p>
+                          <CopyCommand language={language} label={th ? "คัดลอกคำสั่งติดตั้งออฟไลน์" : "Copy offline install command"}
+                            command={`py -3.14 -m pip install --force-reinstall --no-index --find-links=wheelhouse "./wheelhouse/${job.filename}"`} />
+                        </details>
+                      )}
+                    </li>
+                    <li>
+                      <h3>{th ? "ลอง import จาก Python" : "Try importing from Python"}</h3>
+                      <CopyCommand language={language} label={th ? "คัดลอกคำสั่ง import" : "Copy import command"}
+                        command={`python -c "import ${resultModule} as native; ${sourceExample?.[3] ?? "print(native.__file__)"}"`} />
+                      <p>{th
+                        ? "ลองเรียกฟังก์ชันด้วยข้อมูลที่ทราบคำตอบ แล้วเทียบผลก่อนนำ wheel ไปใช้กับข้อมูลจริง"
+                        : "Call the function with inputs you know the answers for, then compare the results before using the wheel with real data."}</p>
+                      {job.usage && !rust && !sourceExample && <details>
+                        <summary>{th ? "ตัวอย่างเรียกใช้ใน Python" : "Python usage example"}</summary>
+                        <p>{th ? "เปลี่ยนค่าอาร์กิวเมนต์ตัวอย่างให้เหมาะกับโค้ดของคุณ" : "Replace the sample arguments with values appropriate for your code."}</p>
+                        <CopyCommand language={language} label={th ? "คัดลอกตัวอย่าง Python" : "Copy Python example"} command={job.usage} />
+                      </details>}
+                      {rust && sourceExample?.[1] === classSeed && <details>
+                        <summary>{th ? "ตัวอย่าง Inspector เพิ่มเติม" : "More Inspector examples"}</summary>
+                        <CopyCommand language={language} label={th ? "คัดลอกตัวอย่าง Inspector" : "Copy Inspector example"}
+                          command={`from ${resultModule} import Inspector\n\ninspector = Inspector.from_percent(80.0)\nprint(inspector.is_defect(0.9))\ninspector.set_threshold(0.95)\nprint(inspector.is_defect(0.9))\nprint(Inspector.valid_score(0.9))`} />
+                      </details>}
+                    </li>
+                  </ol>
                 )}
               </section>
             )}
@@ -901,21 +1063,18 @@ function Workspace({ guest, mode, language, sending, setSending, editorHeight, s
           <div>
             <aside id="guide" className="guide-preview">
               <h2>{text.guideTitle}</h2>
-              <div className="preview-picker" role="group" aria-label={text.example}>
-                <button type="button" aria-pressed={!previewClass} onClick={() => setPreviewClass(false)}>{text.functionExample}</button>
-                <button type="button" aria-pressed={previewClass} onClick={() => setPreviewClass(true)}>{text.classExample} · OOP</button>
-              </div>
-              <p>{previewClass
-                ? (language === "th" ? "Inspector จำเกณฑ์ของแต่ละตัว แล้วใช้ is_defect ตรวจคะแนน" : "Each Inspector keeps its own cutoff and checks scores with is_defect.")
-                : rust ? (language === "th" ? "add รับจำนวนเต็มสองตัวแล้วคืนผลบวกให้ Python" : "add returns the sum of two integers to Python.")
-                : (language === "th" ? "count_defects นับคะแนนที่มากกว่าหรือเท่ากับเกณฑ์" : "count_defects counts scores at or above the cutoff.")}</p>
-              <figure className="source-preview">
-                <figcaption>{preview.file}</figcaption>
-                <CodeSample mode={mode}>{preview.source}</CodeSample>
-              </figure>
+              {sourceExample ? <>
+                <h3>{sourceExample[0]}</h3>
+                <p>{sourceExample[2]}</p>
+                <figure className="source-preview">
+                  <figcaption>{th ? "เรียกใช้หลังติดตั้ง wheel" : "Use after installing the wheel"}</figcaption>
+                  <pre><code>{`import ${draft.name || sourceExample[1].name} as native\n${sourceExample[3]}`}</code></pre>
+                </figure>
+              </> : <p>{th ? "ดูคู่มือสำหรับไวยากรณ์และไลบรารีที่รองรับ" : "See the guide for supported syntax and libraries."}</p>}
               <p><a href={"?page=guide&mode=" + mode}>{language === "th" ? "อ่านคู่มือฉบับเต็ม" : "Read the full guide"} →</a></p>
             </aside>
-            {target && <History
+            <History
+              account={account}
               language={language}
               mode={mode}
               supported={supported}
@@ -923,6 +1082,9 @@ function Workspace({ guest, mode, language, sending, setSending, editorHeight, s
               busy={busy}
               buildHistoryVersion={buildHistoryVersion}
               open={(d, value) => {
+                if (location.hash === "#private-history") {
+                  history.replaceState(null, "", "#source-editor");
+                }
                 if (value !== mode) {
                   openInMode(d, value);
                   return;
@@ -931,7 +1093,7 @@ function Workspace({ guest, mode, language, sending, setSending, editorHeight, s
                 edit(d);
                 editor.current?.focus();
               }}
-            />}
+            />
           </div>
         </div>
   );
@@ -945,8 +1107,8 @@ if (new URLSearchParams(location.search).get("page") === "guide") {
     .then(async (response) => {
       if (!response.ok) throw Error(String(response.status));
       const account = await response.json();
-      setDraftScope(account.draftScope);
-      root.render(<App guest={!account.user} />);
+      setDraftScope(account.draftScope, account.sessionScope);
+      root.render(<App account={account} />);
     })
     .catch(() => {
       const th = navigator.language.toLowerCase().startsWith("th");

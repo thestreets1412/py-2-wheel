@@ -14,7 +14,7 @@ from zipfile import ZipFile
 import requests
 import pytest
 
-from server import TARGET, create_app
+from server import TARGET, TERMS_VERSION, create_app
 from workspace import Workspace
 
 SAMPLES = Path(__file__).resolve().parents[1] / "examples/rust2wheel"
@@ -52,7 +52,7 @@ for invalid, error in (
 
 
 def submit_and_wait(client, url, source, library_set=None):
-    data = dict(id=uuid4().hex, language="rust", module="math_native", source=source)
+    data = dict(id=uuid4().hex, language="rust", module="math_native", source=source, termsVersion=TERMS_VERSION)
     data["wheelVersion"] = "2.3.0rc1"
     if library_set is not None:
         data["librarySet"] = library_set
@@ -76,12 +76,15 @@ def submit_and_wait(client, url, source, library_set=None):
 def test_rust_guest_download_and_source_coordinates(tmp_path, library_set):
     with ThreadPoolExecutor(max_workers=1) as pool, make_server("127.0.0.1", 0, None) as http:
         http.set_app(create_app(Workspace(tmp_path, pool, TARGET), http.server_port))
-        jobs = f"http://127.0.0.1:{http.server_port}/api/jobs"
+        base = f"http://127.0.0.1:{http.server_port}"
+        jobs = base + "/api/jobs"
         thread = Thread(target=http.serve_forever)
         thread.start()
         try:
             with requests.Session() as client:
                 client.trust_env = False
+                acceptance = client.post(base + "/api/terms/acceptance", json={"version": TERMS_VERSION}, timeout=10)
+                assert acceptance.status_code == 200 and acceptance.json()["acceptedAt"] is not None
                 if library_set == "diagnostic":
                     bad_line = '\t/* ทดสอบ 🦀 */ "wrong"'
                     source = "#[pyfunction]\r\nfn broken() -> i64 {\r\n" + bad_line + "\r\n}"

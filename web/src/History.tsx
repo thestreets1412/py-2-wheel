@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { copy, type Language, type SourceLanguage } from "./copy";
 import { mutationHeaders, usesSupabaseAccounts } from "./account";
 
@@ -11,9 +11,15 @@ export type HistoryDraft = {
 };
 type Entry = {
   id: string; name: string; language?: SourceLanguage;
-  file?: string; created?: number; modelName?: string; createdAt?: string; librarySet?: string;
+  file?: string; created?: number; modelName?: string; createdAt?: string; librarySet?: string; wheelVersion?: string;
 };
-type Account = { user: string | null; providers: string[] };
+export type Account = { user: string | null; providers: string[] };
+const libraryNames: Record<string, string> = {
+  [CORE_LIBRARY_SET]: "Core · PyO3",
+  [RAYON_LIBRARY_SET]: "Rayon",
+  [NUMPY_LIBRARY_SET]: "NumPy",
+  [CSV_LIBRARY_SET]: "CSV",
+};
 const labels = {
   th: {
     title: "ประวัติส่วนตัว",
@@ -22,9 +28,11 @@ const labels = {
     github: "เข้าสู่ระบบด้วย GitHub",
     logout: "ออกจากระบบ",
     save: "บันทึกเป็นรุ่นใหม่",
-    open: "เปิด",
+    open: "เปิดในตัวแก้ไข",
+    version: "เวอร์ชัน",
+    actions: "ตัวเลือกเพิ่มเติม",
     remove: "ลบ",
-    confirm: "ลบ source รุ่นนี้จากประวัติ?",
+    confirm: (name: string, version: string) => `ลบ ${name} เวอร์ชัน ${version} จากประวัติ?`,
     empty: "ยังไม่มี source ที่บันทึกไว้",
     failed: "ทำรายการไม่สำเร็จ กรุณาลองใหม่",
     loginFailed: "เข้าสู่ระบบไม่สำเร็จ กรุณาลองอีกครั้ง",
@@ -38,9 +46,11 @@ const labels = {
     github: "Sign in with GitHub",
     logout: "Sign out",
     save: "Save new revision",
-    open: "Open",
+    open: "Open in editor",
+    version: "Version",
+    actions: "More actions",
     remove: "Delete",
-    confirm: "Delete this source revision?",
+    confirm: (name: string, version: string) => `Delete ${name} version ${version} from history?`,
     empty: "No saved revisions yet.",
     failed: "Request failed. Please try again.",
     loginFailed: "Sign-in failed. Please try again.",
@@ -61,6 +71,7 @@ async function api(path: string, method = "GET", body?: unknown) {
   return response.json();
 }
 export function History({
+  account,
   language,
   mode,
   supported,
@@ -69,6 +80,7 @@ export function History({
   buildHistoryVersion,
   open,
 }: {
+  account: Account;
   language: Language;
   mode: SourceLanguage;
   supported: boolean;
@@ -78,13 +90,18 @@ export function History({
   open: (d: HistoryDraft, mode: SourceLanguage) => void;
 }) {
   const t = labels[language];
-  const [account, setAccount] = useState<Account | null>(null);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [listFailed, setListFailed] = useState(false);
   const [historyVersion, setHistoryVersion] = useState(0);
   const supabase = usesSupabaseAccounts();
   const [pending, setPending] = useState(false);
+  const editorVersion = useRef(0);
+  useLayoutEffect(() => () => {
+    // An edit, a build, or leaving this editor supersedes a pending open.
+    editorVersion.current += 1;
+  }, [draft, busy]);
   const [failure, setFailure] = useState<"failed" | "sessionChanged" | "moduleDependencyConflict" | "revisionRate" | "revisionFull" | null>(null);
   const loginFailed =
     new URLSearchParams(location.search).get("login") === "failed";
@@ -92,24 +109,21 @@ export function History({
     if (location.hash === "#private-history") {
       document.getElementById("private-history")?.scrollIntoView();
     }
-    api("/api/account")
-      .then(setAccount)
-      .catch(() => setFailure("failed"));
   }, []);
   function historyPath(offset: number) {
     return supabase ? `/api/history?language=all&offset=${offset}` : "/api/history";
   }
   useEffect(() => {
-    if (!account?.user) return;
+    if (!account.user) return;
     let cancelled = false;
     setLoaded(false);
+    setListFailed(false);
     api(historyPath(0)).then((items: Entry[]) => {
       if (cancelled) return;
       setEntries(items);
       setHasMore(supabase && items.length === 50);
-      setFailure(null);
       setLoaded(true);
-    }).catch(() => { if (!cancelled) setFailure("failed"); });
+    }).catch(() => { if (!cancelled) setListFailed(true); });
     return () => { cancelled = true; };
   }, [account, supabase, buildHistoryVersion, historyVersion]);
   async function run(action: () => Promise<void>) {
@@ -133,8 +147,12 @@ export function History({
       <h2>{t.title}</h2>
       {loginFailed && <p role="alert">{t.loginFailed}</p>}
       {failure && <p role="alert">{failure === "failed" ? t.failed : copy[language].notices[failure]}</p>}
-      {account &&
-        (account.user ? (
+      {listFailed && <p role="alert">{t.failed}{" "}
+        <button type="button" onClick={() => setHistoryVersion(version => version + 1)}>
+          {language === "th" ? "โหลดประวัติอีกครั้ง" : "Retry history"}
+        </button>
+      </p>}
+      {account.user ? (
           <>
             <p>
               {account.user}{" "}
@@ -143,9 +161,11 @@ export function History({
                 onClick={() =>
                   run(async () => {
                     await api("/api/logout", "POST", {});
-                    sessionStorage.removeItem("workspace");
-                    sessionStorage.removeItem("rustpy2wheel-rust-draft");
-                    sessionStorage.removeItem("rustpy2wheel-mode");
+                    try {
+                      sessionStorage.removeItem("workspace");
+                      sessionStorage.removeItem("rustpy2wheel-rust-draft");
+                      sessionStorage.removeItem("rustpy2wheel-mode");
+                    } catch { /* The new session also checks draft ownership on startup. */ }
                     location.replace("/");
                   })
                 }
@@ -171,51 +191,62 @@ export function History({
               {t.save}
             </button>
             {loaded && entries.length === 0 && <p>{t.empty}</p>}
-            <ul>
-              {entries.map((entry) => (
-                <li key={entry.id}>
-                  {entry.modelName
-                    ? <strong>{entry.modelName}</strong>
-                    : <><strong>{entry.file}</strong> · {entry.name}</>}
-                  {" · "}{entry.language === "rust" ? "Rust" : "Python"} ·{" "}
-                  {entry.librarySet === RAYON_LIBRARY_SET && <>Rayon · </>}
-                  {entry.librarySet === NUMPY_LIBRARY_SET && <>NumPy · </>}
-                  {entry.librarySet === CSV_LIBRARY_SET && <>CSV · </>}
-                  {new Date(entry.createdAt ?? (entry.created ?? 0) * 1000).toLocaleString(language)}
-                  <button
-                    disabled={busy || pending}
-                    onClick={() =>
-                      run(async () => {
-                        const r = await api("/api/history/" + entry.id);
-                        open({
-                          file: r.file,
-                          name: r.name,
-                          wheelVersion: r.wheelVersion ?? "0.1.0",
-                          modelName: r.modelName ?? "",
-                          source: r.source,
-                          jobId: "",
-                          librarySet: r.librarySet ?? entry.librarySet ?? CORE_LIBRARY_SET,
-                        }, r.language ?? entry.language ?? "python");
-                      })
-                    }
-                  >
-                    {t.open}
-                  </button>
-                  <button
-                    disabled={pending}
-                    onClick={() => {
-                      if (confirm(t.confirm))
-                        run(async () => {
-                          await api("/api/history/" + entry.id, "DELETE", {});
-                          setEntries(items => items.filter(x => x.id !== entry.id));
-                          if (supabase && hasMore) setHistoryVersion(version => version + 1);
-                        });
-                    }}
-                  >
-                    {t.remove}
-                  </button>
-                </li>
-              ))}
+            <ul className="history-revisions" role="list">
+              {entries.map(entry => {
+                const version = entry.wheelVersion ?? "0.1.0";
+                const librarySet = entry.librarySet ?? CORE_LIBRARY_SET;
+                const created = new Date(entry.createdAt ?? (entry.created ?? NaN) * 1000);
+                const titleId = "revision-" + entry.id;
+                return (
+                  <li className="history-revision" key={entry.id}>
+                    <div id={titleId} className="history-revision-title">
+                      <h3><bdi>{entry.name}</bdi></h3>
+                      <span>{t.version} <bdi>{version}</bdi></span>
+                    </div>
+                    {entry.modelName && entry.modelName !== entry.name
+                      ? <p className="history-revision-meta"><bdi>{entry.modelName}</bdi></p>
+                      : entry.file && <p className="history-revision-meta"><bdi>{entry.file}</bdi></p>}
+                    <p className="history-revision-meta">
+                      {entry.language === "rust" ? "Rust" : "Python"} · {libraryNames[librarySet] ?? librarySet}
+                    </p>
+                    {Number.isFinite(created.getTime()) &&
+                      <time dateTime={created.toISOString()}>{created.toLocaleString(language, { dateStyle: "medium", timeStyle: "short" })}</time>}
+                    <div className="history-revision-actions">
+                      <button type="button" className="history-open" aria-describedby={titleId} disabled={busy || pending}
+                        onClick={() => run(async () => {
+                          const versionAtClick = editorVersion.current;
+                          const r = await api("/api/history/" + entry.id);
+                          if (editorVersion.current !== versionAtClick) return;
+                          open({
+                            file: r.file,
+                            name: r.name,
+                            wheelVersion: r.wheelVersion ?? version,
+                            modelName: r.modelName ?? entry.modelName ?? "",
+                            source: r.source,
+                            jobId: "",
+                            librarySet: r.librarySet ?? librarySet,
+                          }, r.language ?? entry.language ?? "python");
+                        })}>
+                        {t.open}
+                      </button>
+                      <details>
+                        <summary>{t.actions}</summary>
+                        <button type="button" className="history-remove" aria-describedby={titleId} disabled={pending}
+                          onClick={() => {
+                            if (confirm(t.confirm(entry.name, version)))
+                              run(async () => {
+                                await api("/api/history/" + entry.id, "DELETE", {});
+                                setEntries(items => items.filter(x => x.id !== entry.id));
+                                if (supabase && hasMore) setHistoryVersion(version => version + 1);
+                              });
+                          }}>
+                          {t.remove}
+                        </button>
+                      </details>
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
             {loaded && hasMore && <button disabled={pending || busy} onClick={() => run(async () => {
               const items: Entry[] = await api(historyPath(entries.length));
@@ -240,7 +271,7 @@ export function History({
               </>
             )}
           </div>
-        ))}
+        )}
     </section>
   );
 }

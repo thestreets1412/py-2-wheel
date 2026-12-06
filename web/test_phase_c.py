@@ -20,7 +20,17 @@ SOURCE = "def square(x: int) -> int:\n    return x * x"
 
 
 def body():
-    return dict(id=uuid4().hex, module="math_native", file="math.py", source=SOURCE)
+    return dict(id=uuid4().hex, module="math_native", file="math.py", source=SOURCE, termsVersion=server.TERMS_VERSION)
+
+
+TERMS_API = "/api/terms/acceptance"
+
+
+def accept_terms(client, **kwargs):
+    result = client.post(TERMS_API, json={"version": server.TERMS_VERSION}, **kwargs)
+    assert result.status_code == 200, result.json
+    assert result.json["version"] == server.TERMS_VERSION and isinstance(result.json["acceptedAt"], int)
+    return result.json
 
 
 @pytest.fixture
@@ -123,6 +133,8 @@ def test_supabase_account_pkce_refresh_and_switch(site, monkeypatch):
     a = login(0)
     assert a["user"] == "Account 0"
     headers = {"X-Py2wheel-Draft-Scope": a["draftScope"]}
+    accepted = accept_terms(client, headers=headers)
+    assert not store.pool.submit.called
     with store.db() as db:
         assert db.execute("SELECT account FROM sessions WHERE account IS NOT NULL").fetchone()[0] == subjects[0]
         db.execute("UPDATE supabase_sessions SET expires=0")
@@ -138,10 +150,17 @@ def test_supabase_account_pkce_refresh_and_switch(site, monkeypatch):
     assert b["draftScope"] != a["draftScope"]
     stale = client.post("/api/jobs", json=body(), headers=headers)
     assert stale.status_code == 409 and stale.json["error"] == "session_changed"
+    stale_acceptance = client.post(TERMS_API, json={"version": server.TERMS_VERSION}, headers=headers)
+    assert stale_acceptance.status_code == 409 and stale_acceptance.json["error"] == "session_changed"
+    assert client.get(TERMS_API).json["acceptedAt"] is None
+    assert client.post("/api/logout", json={}, headers={"X-Py2wheel-Draft-Scope": b["draftScope"]}).status_code == 200
+    login(0)
+    assert client.get(TERMS_API).json == accepted
 
 
 def test_supabase_callback_uses_trusted_railway_https(site, monkeypatch):
     store, _, _ = site
+    monkeypatch.setattr(server, "TERMS_VERSION", "v1")
     monkeypatch.setenv("SUPABASE_URL", "https://project.supabase.co")
     monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test")
     monkeypatch.delenv("SUPABASE_AUTH_PROVIDERS", raising=False)
@@ -152,8 +171,9 @@ def test_supabase_callback_uses_trusted_railway_https(site, monkeypatch):
     headers = {"X-Forwarded-Proto": "https"}
     account = client.get("/api/account", base_url=base, headers=headers)
     assert account.status_code == 200 and account.json["user"] is None
-    denied = client.post("/api/jobs", base_url=base, json=body(),
-                         headers={**headers, "X-Py2wheel-Draft-Scope": account.json["draftScope"]})
+    guest_headers = {**headers, "X-Py2wheel-Draft-Scope": account.json["draftScope"]}
+    accept_terms(client, base_url=base, headers=guest_headers)
+    denied = client.post("/api/jobs", base_url=base, json=body(), headers=guest_headers)
     assert denied.status_code == 503 and denied.json["error"] == "guest_unavailable"
     monkeypatch.setenv("RAILWAY_VOLUME_MOUNT_PATH", str(store.path.parent))
     sample = dict(body(), language="rust", source=(server.Path(server.__file__).parents[1] / "examples/rust2wheel/add.rs").read_text())
@@ -167,13 +187,44 @@ def test_supabase_callback_uses_trusted_railway_https(site, monkeypatch):
     store.update(first.json, status="ready")
     other = app.test_client()
     other_scope = other.get("/api/account", base_url=base, headers=headers).json["draftScope"]
-    second = trial(other, dict(sample, id=uuid4().hex), {**trial_headers, "X-Py2wheel-Draft-Scope": other_scope})
+    other_headers = {**trial_headers, "X-Py2wheel-Draft-Scope": other_scope}
+    assert trial(other, dict(sample, id=uuid4().hex), other_headers).json["error"] == "terms_required"
+    accept_terms(other, base_url=base, headers=other_headers)
+    second = trial(other, dict(sample, id=uuid4().hex), other_headers)
     assert second.status_code == 429 and second.json["error"] == "guest_limit"
     changed_ip = trial(client, dict(sample, id=uuid4().hex), {**trial_headers, "X-Real-IP": "203.0.113.20"})
     assert changed_ip.status_code == 429
     response = client.get("/auth/github", base_url=base, headers=headers)
     assert parse_qs(urlsplit(response.location).query)["redirect_to"] == [base + "/auth/github/callback"]
     assert "Secure" in response.headers["Set-Cookie"]
+
+
+def test_public_terms_draft_does_not_require_or_record_acceptance(site, monkeypatch):
+    store, _, _ = site
+    monkeypatch.setattr(server, "TERMS_VERSION", "draft-test")
+    monkeypatch.setenv("SUPABASE_URL", "https://project.supabase.co")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test")
+    monkeypatch.setenv("SUPABASE_AUTH_PROVIDERS", "github")
+    monkeypatch.setenv("RAILWAY_VOLUME_MOUNT_PATH", str(store.path.parent))
+    host = "app.up.railway.app"
+    client = server.create_app(store, 8766, host).test_client()
+    public_request = dict(base_url="https://" + host, headers={
+        "X-Forwarded-Proto": "https", "X-Real-IP": "203.0.113.10",
+    })
+    account = client.get("/api/account", **public_request)
+    public_request["headers"]["X-Py2wheel-Draft-Scope"] = account.json["draftScope"]
+    assert client.get(TERMS_API, **public_request).json == {
+        "version": "draft-test", "acceptedAt": None, "required": False,
+    }
+    assert client.post(TERMS_API, json={"version": "draft-test"}, **public_request).json == {
+        "error": "terms_not_active",
+    }
+    sample = "def count_defects(scores: list[float], threshold: float) -> int:\n    count: int = 0\n    for score in scores:\n        if score >= threshold:\n            count += 1\n    return count"
+    build = dict(body(), source=sample)
+    del build["termsVersion"]
+    assert client.post("/api/jobs", json=build, **public_request).status_code == 202
+    with store.db() as db:
+        assert db.execute("SELECT count(*) FROM terms_acceptances").fetchone()[0] == 0
 
 
 def test_source_saved_before_build_with_safe_retries(site, monkeypatch):
@@ -237,7 +288,11 @@ def test_source_saved_before_build_with_safe_retries(site, monkeypatch):
     assert send(dict(first, module="bad module")).status_code == 400
     collision = send(dict(first, module="numpy", language="rust", librarySet="numpy-v1"))
     assert collision.status_code == 400 and collision.json["error"] == "module_dependency_conflict"
+    assert send(first).json["error"] == "terms_required"
     assert not rows
+    assert not reserve.called and not pool.submit.called
+    accept_terms(client, headers={"X-Py2wheel-Draft-Scope": client.get("/api/account").json["draftScope"]})
+    assert not rows and not reserve.called
     assert send(first).json["error"] == "source_save_failed"
     assert len(rows) == 1 and pool.submit.call_count == 0
     accepted = send(first)
@@ -351,6 +406,8 @@ def test_supabase_history_lists_metadata_and_isolates_reads_and_deletes(site, mo
 def test_private_build_history_restart_and_expiry(site, tmp_path, monkeypatch):
     store, app, pool = site
     a, b = app.test_client(), app.test_client()
+    accept_terms(a)
+    accept_terms(b)
     build = body()
     submitted = a.post("/api/jobs", json=build)
     assert submitted.status_code == 202
@@ -365,6 +422,7 @@ def test_private_build_history_restart_and_expiry(site, tmp_path, monkeypatch):
 
     sign_in(a, "google", monkeypatch, "123")
     sign_in(b, "github", monkeypatch, "123")
+    accept_terms(a)
     assert a.get(url+"/wheel").data == b"fixture wheel"
     assert b.get(url).status_code == 404
     assert b.get(url+"/wheel").status_code == 404
@@ -407,10 +465,86 @@ def test_interrupted_build_and_oauth_state(site, tmp_path):
     ws, app, pool = site
     c = app.test_client()
     assert c.get("/auth/github/callback?state=invalid&code=unused").location == "/?login=failed"
+    accept_terms(c)
     job = c.post("/api/jobs", json=body()).json
     Workspace(tmp_path, pool, server.TARGET)
     assert c.get("/api/jobs/"+job["id"]).json["status"] == "failed"
     assert c.post("/api/jobs", json=body()).status_code == 429
+
+
+def test_terms_are_versioned_idempotent_and_checked_before_guest_quota(site, monkeypatch):
+    store, app, pool = site
+    client = app.test_client()
+    old_version = server.TERMS_VERSION
+    initial = client.get(TERMS_API)
+    assert initial.json == {"version": old_version, "acceptedAt": None}
+    rejected = client.post("/api/jobs", json=body())
+    assert rejected.status_code == 409 and rejected.json["error"] == "terms_required"
+    assert client.post(TERMS_API, json={"version": "unknown"}).status_code == 409
+    assert client.post(TERMS_API, json={"version": old_version}, headers={"Origin": "https://wrong.test"}).status_code == 403
+
+    first = accept_terms(client)
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now + 2)
+    assert accept_terms(client) == first
+    assert client.get(TERMS_API).json == first
+    assert app.test_client().get(TERMS_API).json["acceptedAt"] is None
+
+    monkeypatch.setattr(server, "TERMS_VERSION", "draft-test-next")
+    assert client.get(TERMS_API).json == {"version": "draft-test-next", "acceptedAt": None}
+    assert client.post("/api/jobs", json=dict(body(), termsVersion=old_version)).json["error"] == "terms_required"
+    assert client.post("/api/jobs", json=body()).json["error"] == "terms_required"
+    second = accept_terms(client)
+    assert second["acceptedAt"] > first["acceptedAt"]
+    assert client.post("/api/jobs", json=dict(body(), termsVersion=old_version)).status_code == 409
+    with store.db() as db:
+        assert db.execute("SELECT count(*) FROM guest_claims").fetchone()[0] == 0
+        assert {tuple(row) for row in db.execute("SELECT version,accepted_at FROM terms_acceptances")} == {
+            (old_version, first["acceptedAt"]), ("draft-test-next", second["acceptedAt"]),
+        }
+    assert not pool.submit.called
+    assert client.post("/api/jobs", json=body()).status_code == 202
+    assert pool.submit.call_count == 1
+
+
+def test_expired_guest_acceptance_requires_a_fresh_confirmation_before_housekeeping(site):
+    store, _, _ = site
+    for subject, guest in (("guest-session", True), ("member-account", False)):
+        store.terms_acceptance(subject, "v1", record_guest=guest)
+    expired = int(time.time()) - 30 * DAY
+    with store.db() as db:
+        db.execute("UPDATE terms_acceptances SET accepted_at=?", (expired,))
+    assert store.terms_acceptance("guest-session", "v1") is None
+    assert store.terms_acceptance("member-account", "v1") == expired
+    renewed = store.terms_acceptance("guest-session", "v1", record_guest=True)
+    store.cleanup()
+    assert renewed > expired and store.terms_acceptance("guest-session", "v1") == renewed
+
+
+def test_local_editor_cannot_confirm_for_a_newly_signed_in_account(site, monkeypatch):
+    _, app, pool = site
+    client = app.test_client()
+    guest_scope = client.get("/api/account").json["sessionScope"]
+    sign_in(client, "github", monkeypatch, "42")
+    headers = {"X-Py2wheel-Draft-Scope": guest_scope}
+    assert client.get(TERMS_API, headers=headers).json["error"] == "session_changed"
+    result = client.post(TERMS_API, json={"version": server.TERMS_VERSION}, headers=headers)
+    assert result.status_code == 409 and result.json["error"] == "session_changed"
+    assert client.get(TERMS_API).json["acceptedAt"] is None
+    account_scope = client.get("/api/account").json["sessionScope"]
+    accept_terms(client, headers={"X-Py2wheel-Draft-Scope": account_scope})
+    assert client.post("/api/jobs", json=body(), headers=headers).json["error"] == "session_changed"
+    assert not pool.submit.called
+
+
+def test_missing_current_terms_translation_prevents_runner_startup(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "ASSETS", tmp_path)
+    folder = tmp_path / "terms" / server.TERMS_VERSION
+    folder.mkdir(parents=True)
+    (tmp_path / "index.html").write_text("workspace")
+    (folder / "index.html").write_text("English terms")
+    with pytest.raises(SystemExit, match="Build the UI"):
+        server.main()
 
 
 def test_invalid_draft_fields_are_reported_to_client(site, monkeypatch):
@@ -432,6 +566,7 @@ def test_source_language_and_legacy_rows(site, monkeypatch):
     for invalid in (None, [], "Ruby"):
         assert client.post("/api/jobs", json=dict(same, language=invalid)).status_code == 400
     assert not pool.submit.called
+    accept_terms(client)
     job = client.post("/api/jobs", json=same).json
     assert job["language"] == "python"
     job_url = "/api/jobs/" + job["id"]
@@ -444,6 +579,7 @@ def test_source_language_and_legacy_rows(site, monkeypatch):
     assert pool.submit.call_count == 1
     store.update(job, status="ready")
     sign_in(client, "github", monkeypatch, "123")
+    accept_terms(client)
     rust = dict(body(), language="rust", file="source.rs")
     submitted = client.post("/api/jobs", json=rust)
     assert submitted.status_code == 202 and submitted.json["language"] == "rust"

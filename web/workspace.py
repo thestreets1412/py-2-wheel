@@ -79,6 +79,10 @@ class Workspace:
                     sid TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
                     access_token TEXT NOT NULL, refresh_token TEXT NOT NULL, expires REAL NOT NULL);
                 CREATE TABLE IF NOT EXISTS guest_claims(digest TEXT PRIMARY KEY);
+                CREATE TABLE IF NOT EXISTS terms_acceptances(
+                    subject TEXT NOT NULL, version TEXT NOT NULL, accepted_at INTEGER NOT NULL,
+                    guest INTEGER NOT NULL CHECK (guest IN (0, 1)), PRIMARY KEY (subject, version));
+                CREATE INDEX IF NOT EXISTS guest_terms_expiration ON terms_acceptances(accepted_at) WHERE guest = 1;
                 CREATE TABLE IF NOT EXISTS jobs(
                     id TEXT PRIMARY KEY, owner TEXT NOT NULL, source TEXT, source_until REAL NOT NULL,
                     expires REAL NOT NULL, data TEXT NOT NULL, artifact BLOB);
@@ -111,6 +115,20 @@ class Workspace:
             db.execute("DELETE FROM jobs WHERE expires<=?", (now,))
             db.execute("UPDATE jobs SET source=NULL WHERE source_until<=? AND source IS NOT NULL", (now,))
             db.execute("DELETE FROM sessions WHERE expires<=?", (now,))
+            db.execute("DELETE FROM terms_acceptances WHERE guest=1 AND accepted_at<=?", (now - 30 * DAY,))
+
+    def terms_acceptance(self, subject, version, *, record_guest=None):
+        now = int(time.time())
+        cutoff = now - 30 * DAY
+        with self.db() as db:
+            if record_guest is not None:
+                db.execute("""INSERT INTO terms_acceptances (subject,version,accepted_at,guest)
+                              VALUES (?,?,?,?) ON CONFLICT (subject,version) DO UPDATE
+                              SET accepted_at=excluded.accepted_at WHERE guest=1 AND accepted_at<=?""",
+                           (subject, version, now, record_guest, cutoff))
+            row = db.execute("""SELECT accepted_at FROM terms_acceptances WHERE subject=? AND version=?
+                                AND (guest=0 OR accepted_at>?)""", (subject, version, cutoff)).fetchone()
+            return row["accepted_at"] if row else None
 
     def submit(self, key, owner, name, source, language="python", library_set_id=CORE_LIBRARY_SET, reserve=None, *, wheel_version="0.1.0", guest_keys=()):
         library_set(library_set_id, language)

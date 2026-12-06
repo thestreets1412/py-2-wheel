@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <script src="/assets/theme.js"></script>
+    <title>Terms of Use | rustpy2wheel</title>
+    <link rel="icon" type="image/png" sizes="32x32" href="/assets/minidisc-32.png" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <header>
+      <div class="top">
+        <strong class="brand"><span class="wheel-mark" aria-hidden="true"></span> rustpy2wheel</strong>
+        <nav aria-label="Main navigation">
+          <a href="/#workspace">Workspace</a>
+          <a href="/terms/draft-1/th/" lang="th" hreflang="th">ภาษาไทย</a>
+        </nav>
+      </div>
+    </header>
+    <main class="wheel-tutorial">
+      <article class="guide-article">
+        <h1 class="guide-heading">Terms of Use</h1>
+        <p><strong>Draft for review · draft-1.</strong> The service provider, contact details and effective date are pending confirmation.</p>
+
+        <h2>1. What the service does</h2>
+        <p>These terms cover the rustpy2wheel website for guests and members. It builds Python wheels (<code>.whl</code>) from supported typed Python or Rust source. Check the target shown in the workspace. The public builder currently accepts built-in examples for Windows x64 and standard CPython 3.10 or newer with the GIL enabled. Additional libraries may have their own compatibility requirements.</p>
+
+        <h2>2. Test the wheel before use</h2>
+        <p>A successful build creates a wheel. Calculations can still be wrong even if installation and import succeed. You are responsible for checking your code, inputs, formulas and results before using the wheel with real data.</p>
+        <ol>
+          <li>Install the downloaded wheel in a separate virtual environment with the operating system, architecture, Python version and dependencies you plan to use.</li>
+          <li>Call the functions you will use and compare the results with known answers or a checked reference calculation. Include relevant edge cases such as empty inputs, negative values or rounding.</li>
+          <li>Repeat the checks after changes to the source, wheel version or environment that could affect your results.</li>
+        </ol>
+        <p>You are responsible for deciding how to use the wheel and its results. For decisions that affect finances, health or safety, obtain suitable independent checks, apply safeguards for the task, and avoid relying on the wheel’s output alone.</p>
+
+        <h2>3. Warranties and liability</h2>
+        <p>The service is provided as is and as available. To the extent permitted by law, the provider makes no warranty about the accuracy or completeness of results, fitness for a particular purpose, compatibility with your systems or uninterrupted availability.</p>
+        <p>To the extent permitted by law, the provider is not liable for losses caused by using source code, a wheel or its results without appropriate testing, or by use outside the stated environment. Examples include incorrect charges, lost data and interruptions to your work. You bear those risks. Rights and liabilities that the law protects from exclusion or limitation continue to apply, including where applicable in cases of fraud or gross negligence by the provider.</p>
+
+        <h2>4. Source rights and redistribution</h2>
+        <p>Ownership stays with the existing rights holders. You must have permission to submit your source. You authorize the provider to copy and process it as needed to build and deliver the wheel and to store source history when you use that feature.</p>
+        <p>If you distribute a wheel, follow the license terms for its source, libraries and other components, including any required notices. The repository’s project source is available under the MIT License. These Terms of Use govern the hosted service. <a href="https://github.com/thestreets1412/py-2-wheel/blob/main/LICENSE">MIT License</a></p>
+
+        <h2>5. Source history, temporary downloads and privacy</h2>
+        <ul>
+          <li>Guests have one trial build, subject to session and network checks. People sharing an IP address may share the same trial. The service stores submitted source temporarily to run the build. Personal source history is a member feature.</li>
+          <li>Members sign in with GitHub via Supabase. The service may save the source, model and module names, language, library set and wheel version before trying to queue the build. Source can be in your history even if the build fails or the queue is full. You can open or delete entries for your own account. Storage limits apply.</li>
+          <li>Wheel downloads currently expire 24 hours after a successful build. Keep your own copy of the wheel and source if you need them later.</li>
+        </ul>
+        <p>Remove passwords, tokens and API keys before sharing source. Submit customer data or confidential material only if you have permission and can meet your obligations. A separate privacy notice will describe how the service handles account, session and network information.</p>
+
+        <h2>6. Quotas and acceptable use</h2>
+        <p>Regular members can submit five builds per day, based on Thailand time. A failed compilation counts once a build is admitted to the queue. A full queue or an identical retry does not consume another build. The provider may limit concurrent jobs or pause the service for maintenance.</p>
+        <p>Use the service lawfully. Do not submit infringing code, create or distribute malware through the service, attempt unauthorized access, or bypass quotas or safeguards. The provider may reject builds or restrict access as needed to address violations, prevent harm or comply with the law. You can contact the provider if you believe a restriction was applied in error.</p>
+
+        <h2>7. Changes and contact</h2>
+        <p>The version and effective date will appear on this page. The site will announce material changes and ask you to review and accept the new version before your next build after the effective date.</p>
+        <p>When reporting a calculation error, include the wheel name and version, Python version, expected and actual results, and a reproducible sample with confidential and personal information removed.</p>
+      </article>
+    </main>
+  </body>
+</html>

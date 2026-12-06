@@ -3,6 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <script src="/assets/theme.js"></script>
     <title>Compile Typed Python to a Windows Wheel | rustpy2wheel</title>
     <meta name="description" content="Build the count_defects example into a Windows x64 Python wheel, install it with pip, and call the compiled function from Python." />
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/minidisc-32.png" />
@@ -37,7 +38,7 @@
         </figure>
 
         <h2>2. Build and download the wheel</h2>
-        <p>Keep <strong>Module name</strong> as <code>inspection_native</code> and <strong>Wheel version</strong> as <code>0.1.0</code>. Click <strong>Build</strong>, then download <code>inspection_native-0.1.0-cp310-abi3-win_amd64.whl</code> when it’s ready.</p>
+        <p>Keep <strong>Module name</strong> as <code>inspection_native</code> and <strong>Wheel version</strong> as <code>0.1.0</code>. Review and accept the terms before your first build. Click <strong>Build</strong>, then download <code>inspection_native-0.1.0-cp310-abi3-win_amd64.whl</code> when it’s ready.</p>
 
         <h2>3. Install on Windows and call the function</h2>
         <p>Open PowerShell in the folder containing the downloaded wheel. Create a virtual environment and install the local file with pip. The filename’s <code>cp310-abi3-win_amd64</code> tag identifies a Windows x64 wheel that supports standard CPython starting at 3.10.</p>
@@ -50,5 +51,11 @@
         <p>PowerShell prints <code>3</code>. The scores <code>0.85</code>, <code>0.9</code>, and <code>0.95</code> meet the threshold of <code>0.8</code>.</p>
       </article>
     </main>
+    <footer class="site-footer">
+      <div class="footer-links">
+        <a href="/terms/">Terms of Use</a>
+        <a href="/terms/th/" lang="th">ข้อกำหนดการใช้งาน</a>
+      </div>
+    </footer>
   </body>
 </html>
