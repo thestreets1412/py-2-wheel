@@ -1,20 +1,25 @@
 # ส่งต่องาน rustpy2wheel · 6 ธันวาคม 2026
 
-**จุดเริ่ม session ถัดไป** เปิด [localhost รุ่นสำหรับรีวิว](http://127.0.0.1:8767/#workspace) และ [บทชุดไลบรารี Rust](http://127.0.0.1:8767/?page=guide&mode=rust#rust-libraries) บนเครื่องผู้ใช้ พอร์ต 8766 ยังมี backend รุ่นก่อนหน้า
+**จุดเริ่ม session ถัดไป** รุ่นใหม่เปิดบน [Railway](https://py-2-wheel-production.up.railway.app/) แล้ว งานที่ยังค้างคือเชื่อม isolated worker สำหรับซอร์สที่ผู้ใช้เขียนเอง และทดสอบ Build/ดาวน์โหลดแบบ end-to-end ผ่านเว็บจริง
 
-## งานในเครื่องบนฐาน Git `87ef48d`
+## Production ล่าสุด
+
+- Deploy จาก archive ของ Git `6b12cb2` ที่ push ขึ้น branch `codex/rust-library-release` แล้ว Deployment `a98eebb4-2ab4-41bd-88c1-f91b0b1afcea` สถานะ SUCCESS โดยไฟล์ภายนอก commit เช่น `.agents/`, `docs/superpowers/`, `skills-lock.json` และ `supabase/.temp/` อยู่เฉพาะในเครื่อง
+- ติด Railway volume ที่ `/data` และใช้ migration `20261205050000` กับ `20261206001000` บนฐาน Supabase จริง ตรวจผ่าน SQL แล้วว่ามีทั้งสองรายการใน migration ledger มีคอลัมน์ wheel_version และ trigger จำกัดประวัติเปิดอยู่
+- ตรวจ HTTPS ได้ 200 และ API รายงาน guestBuildAvailable=true กับ trialExamplesOnly=true ขณะนี้ให้ Build เฉพาะซอร์สตัวอย่างทั้ง guest และสมาชิกจนกว่าจะตั้ง worker ประวัติ guest ตอบ 401 และ GitHub sign-in ส่งต่อไป Supabase ด้วย 302
+- ทดสอบบน Edge ที่หน้า production แล้วว่าเมนูตัวอย่างกับชุดไลบรารีตรงแนวที่ 1002 พิกเซล และเลือก CSV แล้วได้ csv-v1 การตรวจรอบนี้ยังไม่ได้ส่งงาน Build จริงหรือทดสอบด้วยเซสชัน GitHub ของผู้ใช้
+
+## ผลก่อน deploy บนฐาน Git `87ef48d`
 
 - ตามรีวิว UI ล่าสุด เมนูโหลดตัวอย่าง Rust อยู่แถวเดียวกับตัวเลือกชุดไลบรารี ส่วนเมนู Python อยู่ข้างหัวข้อตัวแก้ไข ตรวจบน Edge ที่พอร์ต 8767 แล้วว่าตรงแนวที่ 1002 พิกเซล และที่ 390 พิกเซลหน้าไม่ล้นจอ
-- Branch `codex/rust-library-release` มีงาน UI, API, runner, migration และ tests ที่ยังไม่ commit เวอร์ชันบน Railway และฐาน Supabase จริงยังเป็นรุ่นในหัวข้อ Production ด้านล่าง ไฟล์เดิมนอก Git ที่ไม่เกี่ยวกับงานนี้มี `.agents/`, `skills-lock.json`, `docs/superpowers/` และ `supabase/.temp/`
 - เมนูโหลดตัวอย่างรวม 2 รายการใน Python และ 5 ใน Rust เลือกตัวอย่างแล้วได้ชุดไลบรารีที่ตรงกับซอร์ส เหตุที่ช่องชื่อโมเดลเคยหายบน localhost คือ UI เดิมเช็กโหมดบัญชี Supabase ตอนนี้แสดงทั้งสองโหมด พร้อมช่องเวอร์ชันตาม PEP 440 ที่ใช้สร้าง wheel และเก็บในประวัติ บทใหม่ในคู่มืออธิบาย PyO3, Rayon, NumPy และ CSV
 - ผู้ใช้ยืนยันให้ guest Build เป็นข้อยกเว้นบน Railway โควตาบังคับบนเซิร์ฟเวอร์ใน transaction เดียวกับการสร้างงาน เมื่อใช้เซสชันเดิมหรือ IP เดิมแล้วจะส่งงานใหม่ไม่ได้ การระบุตัวคนผ่าน IP มีข้อจำกัดสำหรับเครือข่ายที่แชร์ IP และผู้เปลี่ยนทั้ง IP และเซสชัน บัญชีทั่วไปยังได้ 5 งานต่อวันเวลาไทย เจ้าของใช้ได้ไม่จำกัด
 - จากการตรวจโค้ดพบว่าเดิม compiler ใช้ filesystem และ environment ของเว็บ รุ่นใหม่รับซอร์สที่แก้เองบนเว็บสาธารณะเมื่อมี worker แยกเท่านั้น ใน worker ปิด network ใช้ cache อ่านอย่างเดียวและจำกัดทรัพยากร ขณะยังไม่มี worker เว็บสาธารณะรับเฉพาะซอร์สตัวอย่าง โควตา guest ต้องใช้ Railway volume ถาวร ทั้งสองค่าเป็นเงื่อนไขของ production rollout
 - ผลในเครื่องผ่าน unit/API 91 กรณี, Playwright บน Edge 20 กรณี และชุด Rust Build/diagnostics 5 กรณี ตรวจหน้า preview จริงทั้ง 390 และ 1414 พิกเซล ตัวอย่าง Rust ทั้งห้าชุดแสดงพอดีกับจอ ทดสอบ worker แบบ offline บน Docker ในเครื่อง ติดตั้ง Rust CSV wheel `1.2.3` และ typed-Python wheel `1.6.0.post1` บน Windows แล้ว import เรียกฟังก์ชันและตรวจเวอร์ชันสำเร็จ
 - ทดสอบ migration ทั้งหมดกับ PostgreSQL ในเครื่องผ่าน PGlite รวม RLS, เวอร์ชัน, ขนาดซอร์ส, การ retry, 20 รายการใหม่ต่อนาที, 512 รายการคงค้าง และการยกเว้นบัญชีเจ้าของ `npm audit --omit=dev` รายงาน 0 รายการ ณ วันที่ตรวจ
 - ตรวจ dependency ของ Python ที่ติดตั้งในเครื่องกับ advisory ของ PyPI พบรายการใน filelock 3.32.7 จึงนำ dependency นี้ออกจากเว็บและใช้ file lock ของระบบปฏิบัติการ ตรวจว่ากัน process ที่สองและคืน lock ได้ทั้ง Windows และ Linux
-- ขั้นถัดไปหลังรีวิว UI ให้เตรียม worker และ volume ตาม [คู่มือ Railway](../examples/cross_windows/README.md) ใช้ migrations ใหม่สองไฟล์ก่อน deploy แล้วตรวจ guest รอบแรกและรอบซ้ำ, GitHub History ข้ามเซสชัน, โควตาเข้าระบบ และดาวน์โหลด wheel ที่กำหนดเวอร์ชันผ่านบริการจริง การตรวจในเครื่องครั้งนี้ไม่ได้ส่งงานขึ้น production
 
-## Production บน Railway
+## รุ่นก่อนหน้าบน Railway
 
 - Deploy จาก Git `bc552ca` ใน branch `codex/rust-library-release` ผ่าน archive ที่มีเฉพาะไฟล์ใน commit สถานะ `SUCCESS` และ deployment ID `3cb75eb0-9cf5-4feb-8b25-12662e18e0ce` ไฟล์ใน workspace ที่ไม่เข้า Git เช่น `.agents/`, `skills-lock.json`, `docs/superpowers/` และ `supabase/.temp/` ไม่ได้ถูกส่งขึ้น Railway
 - นำ migration ทั้งสี่ไฟล์วันที่ `20261205` ขึ้น Supabase project `mkcqcvksjqzxmgieppqo` ด้วย SQL transaction และบันทึก migration ledger ใน transaction เดียวกัน เพราะเส้นทาง pooler ของ `migration up` หลุด ตรวจจาก Data API แล้วว่ามีคอลัมน์ `library_set` และ anonymous ยังถูกปฏิเสธด้วย `42501` ตรวจสิทธิ์ RPC แล้วว่า `authenticated` เรียกฟังก์ชันจองโควตาได้และ `anon` เรียกไม่ได้ ฐานข้อมูลมี identity ของบัญชีเจ้าของแล้ว
