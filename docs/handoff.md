@@ -1,12 +1,13 @@
 # ส่งต่องาน rustpy2wheel · 6 ธันวาคม 2026
 
-**งานถัดไป** งาน SEO Phase 4 คือยืนยันสิทธิ์เว็บใน Google Search Console เผยแพร่ sitemap และตรวจการจัดทำดัชนีของหน้าแรกกับหน้าคู่มือ ส่วนงาน Build ซอร์สที่เขียนเองยังรอ isolated worker ปัจจุบันทั้ง guest และสมาชิก Build ได้เฉพาะซอร์สตัวอย่าง [เปิด workspace](https://py-2-wheel-production.up.railway.app/#workspace) · [คู่มือ typed Python](https://py-2-wheel-production.up.railway.app/guides/typed-python-to-windows-wheel/)
+**งานถัดไป** เผยแพร่ sitemap แล้ว ขั้น SEO ที่ค้างคือยืนยันสิทธิ์เว็บไซต์ใน Google Search Console ส่ง sitemap และตรวจการจัดทำดัชนีทั้งสองหน้า ส่วนงาน Build ซอร์สที่เขียนเองยังรอ isolated worker ปัจจุบันทั้ง guest และสมาชิก Build ได้เฉพาะซอร์สตัวอย่าง [เปิด workspace](https://py-2-wheel-production.up.railway.app/#workspace) · [คู่มือ typed Python](https://py-2-wheel-production.up.railway.app/guides/typed-python-to-windows-wheel/)
 
-ฐานแอปที่รันจริงคือ `995e454` บน `codex/rust-library-release` บริการคือ `py-2-wheel` ใน environment `production` ของ project `ideal-illumination` ส่วน `main` มี commit `781a330` ซึ่งเพิ่มลิงก์ไปยังเว็บและคู่มือใน README สำหรับผู้เข้าชม GitHub
+ฐานแอปที่รันจริงคือ `ff9e12b` บน `codex/rust-library-release` บริการคือ `py-2-wheel` ใน environment `production` ของ project `ideal-illumination` ส่วน `main` มี commit `781a330` ซึ่งเพิ่มลิงก์ไปยังเว็บและคู่มือใน README สำหรับผู้เข้าชม GitHub
 
 ## Production ล่าสุด
 
-- Deploy ผ่าน Railway CLI จาก archive ของ Git `995e454` ที่ push ขึ้น `codex/rust-library-release` แล้ว Deployment ที่คืนเว็บสาธารณะคือ `c87d7e5e-6d22-441e-96e4-08e0e7b81c61` ไฟล์นอก Git ที่อยู่เฉพาะในเครื่องคือ `.agents/`, `docs/superpowers/`, `skills-lock.json` และ `supabase/.temp/`
+- Deploy ผ่าน Railway CLI จาก archive ของ Git `ff9e12b` ที่ push ขึ้น `codex/rust-library-release` แล้ว Deployment ล่าสุดคือ `9c507e7d-b6f8-400a-9eb5-a64222c7f31e` ไฟล์นอก Git ที่อยู่เฉพาะในเครื่องคือ `.agents/`, `docs/superpowers/`, `skills-lock.json` และ `supabase/.temp/`
+- ตรวจ `robots.txt`, `sitemap.xml` และหน้า HTML ทั้งสองโดยไม่ล็อกอินบน Railway ได้ HTTP 200 ตรวจ XML แล้วพบเฉพาะหน้าแรกกับคู่มือ `robots.txt` ชี้ไปยัง sitemap แล้ว ส่วนสถานะการจัดทำดัชนีและตัวเลขคำค้นยังต้องตรวจใน Search Console [robots.txt](https://py-2-wheel-production.up.railway.app/robots.txt) · [sitemap.xml](https://py-2-wheel-production.up.railway.app/sitemap.xml)
 - Railway ยัง deploy อัตโนมัติจาก `main` การอัปเดต README ที่ `781a330` ทำให้ deployment `729794a4-d817-4618-a8e0-9e0abd0255c5` เอาโค้ดเก่าที่ใช้ HTTP Basic Auth กลับขึ้นชั่วคราว จึงต้อง deploy archive ของ `995e454` ซ้ำ หาก push เข้า `main` ก่อนรวมโค้ดรุ่นสาธารณะ ให้ตรวจหน้าเว็บโดยไม่ล็อกอินหลัง Railway deploy
 - ติด Railway volume ที่ `/data` และใช้ migration `20261205050000` กับ `20261206001000` บนฐาน Supabase จริง ตรวจผ่าน SQL แล้วว่ามีทั้งสองรายการใน migration ledger มีคอลัมน์ wheel_version และ trigger จำกัดประวัติเปิดอยู่
 - รอบ SEO ตรวจหน้าแรก คู่มือ และ CSS บน Railway ได้ HTTP 200 และ API รายงาน `guestBuildAvailable=true` กับ `trialExamplesOnly=true` ตั้ง Website ของ GitHub แล้ว และใช้ Edge แบบไม่ล็อกอินทดสอบว่าลิงก์ทั้งสองใน README ไปถึงเมนูเลือกตัวอย่างบน production ได้ รอบนี้ยังไม่ได้ส่ง Build บน production ทดสอบ Data API ของ Supabase จริงซ้ำ หรือทดสอบด้วยเซสชัน GitHub ของผู้ใช้
@@ -14,7 +15,7 @@
 
 ## เริ่มงานต่อ
 
-1. ทำ SEO Phase 4 โดยยืนยัน Railway URL ใน Search Console ตรวจทั้งสอง URL ส่ง sitemap ที่มีหน้าแรกกับคู่มือ แล้วดูข้อมูล impressions, clicks และคำค้นหลังเผยแพร่ประมาณ 28 วัน
+1. ยืนยัน Railway URL แบบ URL prefix ใน Search Console ส่ง sitemap แล้วตรวจหน้าแรกกับหน้าคู่มือด้วย URL Inspection เมื่อเริ่มมีข้อมูลให้ดู impressions, clicks และคำค้นแยกตามหน้า โดยใช้ช่วง 28 วันในรายงาน Performance
 2. เตรียม Docker engine ส่วนตัวและ cache ของ Cargo กับ Windows SDK สำหรับชุด PyO3, Rayon, NumPy และ CSV ตามคู่มือ แล้วตั้ง `PY2WHEEL_SANDBOX_IMAGE` และการเชื่อมต่อ engine ให้เว็บ [วิธีเตรียม worker](../examples/cross_windows/README.md) · [โค้ด runner](../src/py2wheel/build/sandbox.py)
 3. หลังเปิด worker ตรวจ `/api/target` ว่า `guestBuildAvailable=true` และ `trialExamplesOnly=false` แล้วลอง Build ซอร์สที่แก้เอง ดาวน์โหลด wheel ตรวจเวอร์ชัน และติดตั้งบน Windows เพื่อเรียกฟังก์ชันจริง
 4. ตรวจ guest ด้วยสิทธิ์ทดลองสำหรับทดสอบโดยเฉพาะ ยืนยันว่าการส่งงานใหม่ครั้งที่สองถูกปฏิเสธ จากนั้นใช้บัญชี GitHub ทดสอบเปิด History ข้ามเซสชันและ Build ซ้ำด้วยชื่อโมเดล ชุดไลบรารี และเวอร์ชันเดิม บัญชีทั่วไปได้ 5 งานต่อวันตามเวลาไทย เจ้าของใช้ได้ไม่จำกัด
