@@ -98,7 +98,7 @@ def create_app(store, port, public_host=None):
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             if request.headers.get("Origin") not in (None, origin) or not request.is_json:
                 abort(403)
-        if request.endpoint in (None, "index", "typed_python_guide", "asset", "target"):
+        if request.endpoint in (None, "index", "typed_python_guide", "robots", "sitemap", "asset", "target"):
             return
         with store.db() as db:
             row = db.execute("SELECT * FROM sessions WHERE id=? AND expires>?",
@@ -167,6 +167,14 @@ def create_app(store, port, public_host=None):
     @app.get("/guides/typed-python-to-windows-wheel/")
     def typed_python_guide():
         return send_from_directory(ASSETS, "guides/typed-python-to-windows-wheel/index.html")
+
+    @app.get("/robots.txt")
+    def robots():
+        return send_from_directory(ASSETS, "robots.txt", mimetype="text/plain")
+
+    @app.get("/sitemap.xml")
+    def sitemap():
+        return send_from_directory(ASSETS, "sitemap.xml", mimetype="application/xml")
 
     @app.get("/assets/<name>")
     def asset(name):

@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://py-2-wheel-production.up.railway.app/sitemap.xml
