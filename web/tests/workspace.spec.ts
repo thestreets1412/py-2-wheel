@@ -104,6 +104,26 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 740 
   });
 }
 
+test("the homepage example link focuses the picker after a slow account lookup", async ({ page }) => {
+  const lookup = Promise.withResolvers<void>();
+  await page.route("**/api/account", async route => {
+    await lookup.promise;
+    await route.fulfill({ json: { user: null, providers: [] } });
+  });
+  await page.setViewportSize({ width: 390, height: 780 });
+  await page.goto("/");
+  try {
+    await page.getByRole("link", { name: "Choose an example" }).click();
+    await expect(page).toHaveURL(/#build-example$/);
+    await expect(page.getByRole("combobox", { name: "Load example" })).toHaveCount(0);
+  } finally {
+    lookup.resolve();
+  }
+  const picker = page.getByRole("combobox", { name: "Load example" });
+  await expect(picker).toBeFocused();
+  await expect(picker).toBeInViewport();
+});
+
 test("GitHub is the only sign-in option and remains usable on a narrow screen", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   await page.route("**/api/account", route => route.fulfill({

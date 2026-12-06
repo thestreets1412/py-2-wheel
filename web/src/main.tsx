@@ -246,7 +246,9 @@ function App({ account = { user: null, providers: [] } }: { account?: Account })
     measure();
     const entry = location.hash.slice(1);
     if (!guidePage && (entry === "workspace" || entry === "build-example")) {
-      document.getElementById(entry)?.scrollIntoView();
+      const destination = document.getElementById(entry);
+      destination?.scrollIntoView();
+      if (entry === "build-example") destination?.focus({ preventScroll: true });
     }
     const observer = new ResizeObserver(measure);
     observer.observe(header);
