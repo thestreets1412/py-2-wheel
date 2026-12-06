@@ -7,7 +7,7 @@ export const RAYON_LIBRARY_SET = "rayon-v1";
 export const NUMPY_LIBRARY_SET = "numpy-v1";
 export const CSV_LIBRARY_SET = "csv-v1";
 export type HistoryDraft = {
-  source: string; name: string; file: string; jobId: string; modelName: string; librarySet: string;
+  source: string; name: string; file: string; jobId: string; modelName: string; wheelVersion: string; librarySet: string;
 };
 type Entry = {
   id: string; name: string; language?: SourceLanguage;
@@ -85,7 +85,7 @@ export function History({
   const [historyVersion, setHistoryVersion] = useState(0);
   const supabase = usesSupabaseAccounts();
   const [pending, setPending] = useState(false);
-  const [failure, setFailure] = useState<"failed" | "sessionChanged" | "moduleDependencyConflict" | null>(null);
+  const [failure, setFailure] = useState<"failed" | "sessionChanged" | "moduleDependencyConflict" | "revisionRate" | "revisionFull" | null>(null);
   const loginFailed =
     new URLSearchParams(location.search).get("login") === "failed";
   useEffect(() => {
@@ -121,6 +121,8 @@ export function History({
       const code = error instanceof Error ? error.message : "";
       if (code === "session_changed") setFailure("sessionChanged");
       else if (code === "module_dependency_conflict") setFailure("moduleDependencyConflict");
+      else if (code === "revision_rate_limit") setFailure("revisionRate");
+      else if (code === "revision_storage_full") setFailure("revisionFull");
       else setFailure("failed");
     } finally {
       setPending(false);
@@ -188,6 +190,7 @@ export function History({
                         open({
                           file: r.file,
                           name: r.name,
+                          wheelVersion: r.wheelVersion ?? "0.1.0",
                           modelName: r.modelName ?? "",
                           source: r.source,
                           jobId: "",

@@ -23,6 +23,10 @@ from py2wheel.diagnostics import CompileError
 DAY = 86400
 
 
+class GuestLimit(Exception):
+    """This browser or network already used its guest build."""
+
+
 class RunnerBusy(RuntimeError):
     """The build runner already has active work."""
 
@@ -74,6 +78,7 @@ class Workspace:
                 CREATE TABLE IF NOT EXISTS supabase_sessions(
                     sid TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
                     access_token TEXT NOT NULL, refresh_token TEXT NOT NULL, expires REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS guest_claims(digest TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS jobs(
                     id TEXT PRIMARY KEY, owner TEXT NOT NULL, source TEXT, source_until REAL NOT NULL,
                     expires REAL NOT NULL, data TEXT NOT NULL, artifact BLOB);
@@ -107,11 +112,11 @@ class Workspace:
             db.execute("UPDATE jobs SET source=NULL WHERE source_until<=? AND source IS NOT NULL", (now,))
             db.execute("DELETE FROM sessions WHERE expires<=?", (now,))
 
-    def submit(self, key, owner, name, source, language="python", library_set_id=CORE_LIBRARY_SET, reserve=None):
+    def submit(self, key, owner, name, source, language="python", library_set_id=CORE_LIBRARY_SET, reserve=None, *, wheel_version="0.1.0", guest_keys=()):
         library_set(library_set_id, language)
         now = time.time()
         job = dict(id=key, module=name, language=language, status="queued", expires=now + DAY,
-                   target=self.target, versions=self.versions, librarySet=library_set_id)
+                   target=self.target, versions=self.versions, wheelVersion=wheel_version, librarySet=library_set_id)
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             old = db.execute("SELECT owner,data,source FROM jobs WHERE id=?", (key,)).fetchone()
@@ -121,11 +126,16 @@ class Workspace:
                 previous.setdefault("librarySet", CORE_LIBRARY_SET)
                 if (old["owner"] == owner and old["source"] == source and previous["module"] == name
                         and previous["language"] == language and previous["librarySet"] == library_set_id
-                        and previous["expires"] > now):
+                        and previous.get("wheelVersion", "0.1.0") == wheel_version and previous["expires"] > now):
                     return previous
                 raise JobConflict("Job ID unavailable")
             if db.execute("SELECT 1 FROM jobs WHERE json_extract(data,'$.status') IN ('queued','checking','building')").fetchone():
                 raise RunnerBusy("Runner busy")
+            if guest_keys:
+                try:
+                    db.executemany("INSERT INTO guest_claims VALUES (?)", [(key,) for key in guest_keys])
+                except sqlite3.IntegrityError as exc:
+                    raise GuestLimit from exc
             if reserve is not None:
                 reserve()
             db.execute("INSERT INTO jobs VALUES (?,?,?,?,?,?,NULL)", (key, owner, source, now + DAY, now + DAY, json.dumps(job)))
@@ -158,7 +168,7 @@ class Workspace:
                     self.update(job, stage="export" if log.stage == "maturin build" else "package")
 
             with TemporaryDirectory(prefix="py2wheel-output-") as directory:
-                wheel = builder(build_input, name, Path(directory), finished)
+                wheel = builder(build_input, name, Path(directory), finished, version=job.get("wheelVersion", "0.1.0"))
                 artifact = wheel.read_bytes()
                 self.update(job, artifact, status="ready", filename=wheel.name,
                             sha256=hashlib.sha256(artifact).hexdigest(), expires=time.time() + DAY,

@@ -332,8 +332,10 @@ h1 em {
   gap: 8px;
 }
 .library-controls {
+  justify-content: space-between;
   margin-bottom: 12px;
 }
+.source-head select,
 .library-controls select {
   font: inherit;
   color: var(--text);
@@ -528,6 +530,7 @@ button:disabled {
   margin-right: 6px;
 }
 .sample {
+  overflow-wrap: anywhere;
   color: var(--muted);
   margin: 12px 0;
   font-size: 14px;

@@ -154,7 +154,23 @@ def test_supabase_callback_uses_trusted_railway_https(site, monkeypatch):
     assert account.status_code == 200 and account.json["user"] is None
     denied = client.post("/api/jobs", base_url=base, json=body(),
                          headers={**headers, "X-Py2wheel-Draft-Scope": account.json["draftScope"]})
-    assert denied.status_code == 401 and denied.json["error"] == "sign_in_required"
+    assert denied.status_code == 503 and denied.json["error"] == "guest_unavailable"
+    monkeypatch.setenv("RAILWAY_VOLUME_MOUNT_PATH", str(store.path.parent))
+    sample = dict(body(), language="rust", source=(server.Path(server.__file__).parents[1] / "examples/rust2wheel/add.rs").read_text())
+    trial_headers = {**headers, "X-Py2wheel-Draft-Scope": account.json["draftScope"], "X-Real-IP": "203.0.113.10"}
+    def trial(c, payload, h):
+        return c.post("/api/jobs", base_url=base, json=payload, headers=h)
+    assert trial(client, body(), trial_headers).json["error"] == "guest_example_required"
+    first = trial(client, sample, trial_headers)
+    assert first.status_code == 202
+    assert trial(client, sample, trial_headers).status_code == 202
+    store.update(first.json, status="ready")
+    other = app.test_client()
+    other_scope = other.get("/api/account", base_url=base, headers=headers).json["draftScope"]
+    second = trial(other, dict(sample, id=uuid4().hex), {**trial_headers, "X-Py2wheel-Draft-Scope": other_scope})
+    assert second.status_code == 429 and second.json["error"] == "guest_limit"
+    changed_ip = trial(client, dict(sample, id=uuid4().hex), {**trial_headers, "X-Real-IP": "203.0.113.20"})
+    assert changed_ip.status_code == 429
     response = client.get("/auth/github", base_url=base, headers=headers)
     assert parse_qs(urlsplit(response.location).query)["redirect_to"] == [base + "/auth/github/callback"]
     assert "Secure" in response.headers["Set-Cookie"]
@@ -214,7 +230,7 @@ def test_source_saved_before_build_with_safe_retries(site, monkeypatch):
         return client.post("/api/jobs", json=data, headers={"X-Py2wheel-Draft-Scope": scope})
 
     first = dict(body(), modelName="ตรวจตำหนิ รุ่น 2", source="def broken(")
-    assert send(first).status_code == 401
+    assert send(dict(first, wheelVersion="bad version")).status_code == 400
     assert not rows
     client.get("/auth/github")
     assert client.get("/auth/github/callback?code=test").location == "/"
@@ -312,19 +328,19 @@ def test_supabase_history_lists_metadata_and_isolates_reads_and_deletes(site, mo
     a, a_headers = login("a")
     b, b_headers = login("b")
     source = "fn answer() -> i32 { 42 }\n"
-    revision = dict(body(), modelName="โมเดลตัวอย่าง", language="rust", source=source, librarySet=library_set)
+    revision = dict(body(), modelName="โมเดลตัวอย่าง", language="rust", source=source, librarySet=library_set, wheelVersion="2.0rc1")
     assert a.post("/api/history", json=revision, headers=a_headers).status_code == 201
     assert pool.submit.call_count == 0
     assert a.get("/api/history?language=python").json == []
     listing = "/api/history?language=rust"
     assert a.get(listing).json == [dict(id=revision["id"], name="math_native", modelName="โมเดลตัวอย่าง",
-                                       language="rust", librarySet=library_set, createdAt="2026-12-04T05:30:00Z")]
+                                       language="rust", librarySet=library_set, wheelVersion="2.0rc1", createdAt="2026-12-04T05:30:00Z")]
     second_session, _ = login("a")
     assert second_session.get("/api/history?language=all").json == a.get(listing).json
     assert b.get("/api/history?language=all").json == []
     path = "/api/history/" + revision["id"]
     assert a.get(path).json == dict(file="math_native.rs", name="math_native", modelName="โมเดลตัวอย่าง",
-                                    source=source, language="rust", librarySet=library_set)
+                                    source=source, language="rust", librarySet=library_set, wheelVersion="2.0rc1")
     assert b.get(listing).json == []
     assert b.get(path).status_code == 404
     assert b.delete(path, json={}, headers=b_headers).status_code == 404
@@ -394,7 +410,7 @@ def test_interrupted_build_and_oauth_state(site, tmp_path):
     job = c.post("/api/jobs", json=body()).json
     Workspace(tmp_path, pool, server.TARGET)
     assert c.get("/api/jobs/"+job["id"]).json["status"] == "failed"
-    assert c.post("/api/jobs", json=body()).status_code == 202
+    assert c.post("/api/jobs", json=body()).status_code == 429
 
 
 def test_invalid_draft_fields_are_reported_to_client(site, monkeypatch):
@@ -427,13 +443,13 @@ def test_source_language_and_legacy_rows(site, monkeypatch):
     assert client.post("/api/jobs", json=dict(same, language="rust")).status_code == 409
     assert pool.submit.call_count == 1
     store.update(job, status="ready")
+    sign_in(client, "github", monkeypatch, "123")
     rust = dict(body(), language="rust", file="source.rs")
     submitted = client.post("/api/jobs", json=rust)
     assert submitted.status_code == 202 and submitted.json["language"] == "rust"
     conflict = client.post("/api/jobs", json=dict(rust, librarySet="rayon-v1"))
     assert conflict.status_code == 409 and conflict.json["error"] == "source_conflict"
 
-    sign_in(client, "github", monkeypatch, "123")
     revision = dict(body(), jobId=rust["id"])
     assert client.post("/api/history", json=revision).status_code == 201
     url = "/api/history/" + revision["id"]

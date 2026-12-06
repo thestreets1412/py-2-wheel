@@ -1,5 +1,7 @@
 """Local Phase C application. Launch with the CPython used to build the wheel."""
 import hashlib
+import hmac
+import ipaddress
 import io
 import json
 import os
@@ -8,6 +10,7 @@ import secrets
 import sysconfig
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 from threading import Event, Lock, Thread
 from uuid import UUID
@@ -17,15 +20,15 @@ from authlib.integrations.base_client.errors import OAuthError
 from flask import Flask, abort, g, jsonify, redirect, request, send_file, send_from_directory, session
 from requests.exceptions import RequestException
 from joserfc.errors import JoseError
-from filelock import FileLock
 from werkzeug.exceptions import HTTPException
 from werkzeug.serving import WSGIRequestHandler, make_server
 
+from py2wheel.build.project import wheel_version
 from py2wheel.config import WHEEL_PYTHON_MIN, module_name
 from py2wheel.build.library_sets import CORE_LIBRARY_SET, ModuleDependencyConflict, check_runtime_name, library_set
 from py2wheel.build.wheel import WINDOWS_PLATFORM, cross_python_library
-from supabase_account import SourceRevisionConflict, SupabaseAccount
-from workspace import DAY, JobConflict, RunnerBusy, Workspace
+from supabase_account import RevisionBudgetError, SourceRevisionConflict, SupabaseAccount
+from workspace import DAY, GuestLimit, JobConflict, RunnerBusy, Workspace
 
 ASSETS = Path(__file__).resolve().parent / "dist"
 TARGET = f"CPython {WHEEL_PYTHON_MIN}+ (GIL) · {sysconfig.get_platform()} · abi3"
@@ -52,6 +55,16 @@ def create_app(store, port, public_host=None):
     supabase = SupabaseAccount.from_env(PROVIDERS)
     if public_host and (not supabase or supabase.providers != ("github",)):
         raise ValueError("Public builds require Supabase GitHub sign-in")
+    if public_host:
+        samples = Path(__file__).resolve().parents[1] / "examples"
+        trial_sources = {
+            "rust": {(samples / "rust2wheel" / file).read_text(encoding="utf8").strip()
+                     for file in ("add.rs", "inspector.rs", "rayon_count_lines.rs", "numpy_array_sum.rs", "csv_category_totals.rs")},
+            "python": {(samples / "inspector.py").read_text(encoding="utf8").strip(),
+                       "def count_defects(scores: list[float], threshold: float) -> int:\n"
+                       "    count: int = 0\n    for score in scores:\n        if score >= threshold:\n"
+                       "            count += 1\n    return count"},
+        }
     token_lock = Lock()
     for provider, config in PROVIDERS.items():
         prefix = "PY2WHEEL_" + provider.upper()
@@ -65,7 +78,10 @@ def create_app(store, port, public_host=None):
         session.permanent = True
         sid = secrets.token_hex(32)
         session["sid"] = sid
-        db.execute("INSERT INTO sessions VALUES (?,?,?,?)", (sid, account, label, time.time() + 30 * DAY))
+        if account is None:
+            session["guest"] = True
+        else:
+            db.execute("INSERT INTO sessions VALUES (?,?,?,?)", (sid, account, label, time.time() + 30 * DAY))
         return sid
 
     @app.before_request
@@ -82,7 +98,7 @@ def create_app(store, port, public_host=None):
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             if request.headers.get("Origin") not in (None, origin) or not request.is_json:
                 abort(403)
-        if request.path.startswith("/assets/"):
+        if request.endpoint in (None, "index", "asset", "target"):
             return
         with store.db() as db:
             row = db.execute("SELECT * FROM sessions WHERE id=? AND expires>?",
@@ -118,7 +134,11 @@ def create_app(store, port, public_host=None):
         with store.db() as db:
             g.account = row["account"] if row else None
             g.label = row["label"] if row else None
-            sid = row["id"] if row else new_session(db)
+            sid = row["id"] if row else None
+            if not sid and session.get("guest"):
+                sid = session.get("sid")
+            if not sid:
+                sid = new_session(db)
             g.owner = g.account or ("guest:" + sid)
             g.draft_scope = hashlib.sha256(sid.encode()).hexdigest() if supabase else None
         if supabase and request.endpoint in {"submit", "history", "revision", "logout"} and (
@@ -148,10 +168,15 @@ def create_app(store, port, public_host=None):
     def asset(name):
         return send_from_directory(ASSETS / "assets", name)
 
+    def guest_storage_available():
+        volume = os.getenv("RAILWAY_VOLUME_MOUNT_PATH")
+        return not public_host or bool(volume and store.path.resolve().is_relative_to(Path(volume).resolve()))
+
     @app.get("/api/target")
     def target():
-        return jsonify(target=store.target, languages=SOURCE_LANGUAGES,
-                       runner="Linux / Docker" if cross_python_library() else None)
+        return jsonify(target=store.target, languages=SOURCE_LANGUAGES, guestBuildAvailable=guest_storage_available(),
+                       trialExamplesOnly=bool(public_host and not os.getenv("PY2WHEEL_SANDBOX_IMAGE")),
+                       runner="Linux / Docker" if cross_python_library() or os.getenv("PY2WHEEL_SANDBOX_IMAGE") else None)
 
     @app.get("/api/account")
     def account():
@@ -247,6 +272,11 @@ def create_app(store, port, public_host=None):
             abort(400)
         if data.setdefault("language", "python") not in SOURCE_LANGUAGES:
             abort(400)
+        if len(data["source"].encode("utf8")) > 192 * 1024:
+            abort(413)
+        model = data.get("modelName", "")
+        if not valid_text(model) or len(model) > 256 or "\x00" in model or "\x00" in data["source"]:
+            abort(app.make_response((jsonify(error="invalid_source"), 400)))
         try:
             library_set(data.setdefault("librarySet", CORE_LIBRARY_SET), data["language"])
         except ValueError:
@@ -255,6 +285,10 @@ def create_app(store, port, public_host=None):
             module_name(data["module"])
         except ValueError:
             abort(400)
+        try:
+            data["wheelVersion"] = wheel_version(data.get("wheelVersion", "0.1.0"))
+        except ValueError:
+            abort(app.make_response((jsonify(error="invalid_version"), 400)))
         check_runtime_name(data["module"], data["librarySet"])
         return data
 
@@ -267,17 +301,37 @@ def create_app(store, port, public_host=None):
             return jsonify(error="sign_in_required"), 401
         try:
             supabase.save_source(g.supabase_access_token, g.account, data["id"], model_name,
-                                 data["module"], data["language"], data["source"], data["librarySet"])
+                                 data["module"], data["language"], data["source"], data["librarySet"], data["wheelVersion"])
+        except RevisionBudgetError as exc:
+            return jsonify(error=str(exc)), 429 if str(exc) == "revision_rate_limit" else 409
         except SourceRevisionConflict:
             return jsonify(error="source_conflict"), 409
         except (RequestException, ValueError):
             return jsonify(error="source_save_failed"), 503
         return None
 
+    def guest_keys():
+        address = request.headers.get("X-Real-IP") if public_host else request.remote_addr
+        try:
+            ip = ipaddress.ip_address(address)
+        except ValueError:
+            abort(403)
+        if ip.version == 6:
+            ip = ip.ipv4_mapped or ipaddress.ip_network((ip, 64), strict=False).network_address
+        def digest(value):
+            return hmac.new(store.secret.encode(), value.encode(), hashlib.sha256).hexdigest()
+        return (digest("ip:" + str(ip)), digest(g.owner))
+
     @app.post("/api/jobs")
     def submit():
         data = draft()
-        if supabase and (error := save_source(data)):
+        trial = not g.account
+        if trial and not guest_storage_available():
+            return jsonify(error="guest_unavailable"), 503
+        if public_host and not os.getenv("PY2WHEEL_SANDBOX_IMAGE"):
+            if data["source"].replace("\r\n", "\n").strip() not in trial_sources[data["language"]]:
+                return jsonify(error="guest_example_required" if trial else "sandbox_required"), 400
+        if supabase and not trial and (error := save_source(data)):
             return error
         def reserve():
             try:
@@ -289,9 +343,12 @@ def create_app(store, port, public_host=None):
 
         try:
             return jsonify(store.submit(data["id"], g.owner, data["module"], data["source"], data["language"],
-                                        data["librarySet"], reserve if supabase else None)), 202
+                                        data["librarySet"], reserve if supabase and not trial else None, wheel_version=data["wheelVersion"],
+                                        guest_keys=guest_keys() if trial else ())), 202
+        except GuestLimit:
+            return jsonify(error="guest_limit"), 429
         except RunnerBusy:
-            if supabase:
+            if supabase and not trial:
                 return jsonify(error="runner_busy_source_saved"), 409
             abort(409)
         except JobConflict:
@@ -337,12 +394,14 @@ def create_app(store, port, public_host=None):
                                              None if language == "all" else language, int(offset), 50)
                 return jsonify([dict(id=UUID(row["submission_id"]).hex, createdAt=row["created_at"],
                                      name=row["module_name"], modelName=row["model_name"],
-                                     language=row["language"], librarySet=row["library_set"]) for row in rows])
+                                     language=row["language"], librarySet=row["library_set"], wheelVersion=row.get("wheel_version", "0.1.0")) for row in rows])
             except (RequestException, ValueError, KeyError, TypeError):
                 abort(503)
         with store.db() as db:
             if request.method == "GET":
                 rows = db.execute("""SELECT id,created,name,file,
+                                      COALESCE(json_extract(metadata,'$.modelName'),name) AS modelName,
+                                      COALESCE(json_extract(metadata,'$.wheelVersion'),'0.1.0') AS wheelVersion,
                                       COALESCE(json_extract(metadata,'$.librarySet'),?) AS librarySet,
                                       COALESCE(json_extract(metadata,'$.language'),'python') AS language
                                     FROM revisions WHERE owner=? ORDER BY created DESC""",
@@ -356,21 +415,24 @@ def create_app(store, port, public_host=None):
             if not isinstance(job_id, str):
                 abort(400)
             metadata = {"target": store.target, "versions": store.versions, "language": data["language"],
-                        "librarySet": data["librarySet"]}
+                        "librarySet": data["librarySet"], "wheelVersion": data["wheelVersion"],
+                        "modelName": data.get("modelName") or data["module"]}
             built = db.execute("SELECT data FROM jobs WHERE id=? AND owner=? AND source=? AND expires>?",
                                (job_id, g.owner, data["source"], time.time())).fetchone()
             if built:
                 job_data = json.loads(built["data"])
                 if (job_data["module"] == data["module"] and job_data.get("language", "python") == data["language"]
+                        and job_data.get("wheelVersion", "0.1.0") == data["wheelVersion"]
                         and job_data.get("librarySet", CORE_LIBRARY_SET) == data["librarySet"]):
                     metadata.update(job_data)
             db.execute("INSERT OR IGNORE INTO revisions VALUES (?,?,?,?,?,?,?)",
                        (data["id"], g.account, time.time(), data["module"], filename, data["source"], json.dumps(metadata)))
-            existing = db.execute("""SELECT source,name,file,COALESCE(json_extract(metadata,'$.language'),'python'),
+            existing = db.execute("""SELECT source,name,file,COALESCE(json_extract(metadata,'$.wheelVersion'),'0.1.0'),COALESCE(json_extract(metadata,'$.modelName'),name),COALESCE(json_extract(metadata,'$.language'),'python'),
                                             COALESCE(json_extract(metadata,'$.librarySet'),?)
                                      FROM revisions WHERE id=? AND owner=?""",
                                   (CORE_LIBRARY_SET, data["id"], g.account)).fetchone()
             if not existing or tuple(existing) != (data["source"], data["module"], filename,
+                                                   data["wheelVersion"], data.get("modelName") or data["module"],
                                                    data["language"], data["librarySet"]):
                 abort(409)
         return jsonify(id=data["id"]), 201
@@ -388,13 +450,13 @@ def create_app(store, port, public_host=None):
                         abort(404)
                     return jsonify(ok=True)
                 row = supabase.get_source(g.supabase_access_token, g.account, key,
-                                          "model_name,module_name,language,source_code,library_set")
+                                          "model_name,module_name,language,source_code,library_set,wheel_version")
                 if row is None:
                     abort(404)
                 suffix = "rs" if row["language"] == "rust" else "py"
                 return jsonify(source=row["source_code"], name=row["module_name"], language=row["language"],
                                modelName=row["model_name"], file=f"{row['module_name']}.{suffix}",
-                               librarySet=row["library_set"])
+                               librarySet=row["library_set"], wheelVersion=row.get("wheel_version", "0.1.0"))
             except (RequestException, ValueError, KeyError, TypeError):
                 abort(503)
         with store.db() as db:
@@ -407,7 +469,7 @@ def create_app(store, port, public_host=None):
             metadata = json.loads(row["metadata"])
             language = metadata.setdefault("language", "python")
             return jsonify(source=row["source"], name=row["name"], file=row["file"], language=language,
-                           librarySet=metadata.get("librarySet", CORE_LIBRARY_SET), metadata=metadata)
+                           librarySet=metadata.get("librarySet", CORE_LIBRARY_SET), wheelVersion=metadata.get("wheelVersion", "0.1.0"), modelName=metadata.get("modelName", row["name"]), metadata=metadata)
     return app
 
 
@@ -417,14 +479,32 @@ class PrivateLog(WSGIRequestHandler):
         self.log("info", "%s %s %s", self.command, self.path.split("?")[0], code)
 
 
+@contextmanager
+def runner_lock(path):
+    # Keep one stable file per private data directory. Closing it releases the OS lock,
+    # including after a crash, without unlinking a file another instance may have opened.
+    with path.open("a+b") as lock:
+        lock.seek(0)
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise RuntimeError("Unable to acquire the build runner lock") from exc
+        yield
+
+
 def main():
     if not (ASSETS / "index.html").is_file():
         raise SystemExit("Build the UI first with npm --prefix web run build")
-    root = Path(os.getenv("PY2WHEEL_DATA_DIR") or Path(os.getenv("LOCALAPPDATA", Path.home())) / "Py2Wheel")
+    root = Path(os.getenv("PY2WHEEL_DATA_DIR") or os.getenv("RAILWAY_VOLUME_MOUNT_PATH") or Path(os.getenv("LOCALAPPDATA", Path.home())) / "Py2Wheel")
     root.mkdir(parents=True, exist_ok=True)
     public_host = os.getenv("PY2WHEEL_PUBLIC_HOST")
     port = int(os.getenv("PY2WHEEL_PORT", "8766"))
-    with FileLock(root / "runner.lock", timeout=0), ThreadPoolExecutor(max_workers=1) as pool:
+    with runner_lock(root / "runner.lock"), ThreadPoolExecutor(max_workers=1) as pool:
         target = f"CPython {WHEEL_PYTHON_MIN}+ (GIL) · {WINDOWS_PLATFORM} · abi3" if cross_python_library() else TARGET
         store = Workspace(root, pool, target)
         stop = Event()

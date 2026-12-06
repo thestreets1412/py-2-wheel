@@ -6,7 +6,9 @@ COPY web web
 COPY examples examples
 RUN npm --prefix web run build
 
+FROM docker:27-cli AS dockercli
 FROM rust:1.90-slim-bookworm
+COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker
 RUN apt-get update && apt-get install -y --no-install-recommends python3-venv clang lld llvm curl ca-certificates unzip && rm -rf /var/lib/apt/lists/* \
     && rustup target add x86_64-pc-windows-msvc \
     && python3 -m venv /opt/venv
@@ -20,6 +22,8 @@ RUN mkdir -p /opt/python-libs \
     && unzip -p /tmp/python.zip tools/libs/python3.lib > /opt/python-libs/python3.lib && rm /tmp/python.zip
 WORKDIR /app
 COPY pyproject.toml README.md ./
+COPY examples/rust2wheel examples/rust2wheel
+COPY examples/inspector.py examples/inspector.py
 COPY src src
 RUN pip install --no-cache-dir '.[web]'
 COPY web/server.py web/workspace.py web/supabase_account.py web/

@@ -31,7 +31,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 360, height: 640 
   test(`footer, navbar and language on both pages at ${viewport.width}px`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await page.goto("/");
-    const language = page.getByRole("combobox");
+    const language = page.locator("select.language");
     await expect(language).toHaveValue("en");
     await language.selectOption("th");
     await page.getByRole("switch").click();
@@ -82,7 +82,7 @@ test("a draft remains restorable after viewing examples and switching modes", as
   await page.goto("/");
   const source = "def answer() -> int:\n    return 42";
   await page.locator("textarea").fill(source);
-  await page.locator(".workspace-panel").getByRole("button", { name: "Class example", exact: true }).click();
+  await page.getByRole("combobox", { name: "Load example" }).selectOption({ label: "Class example" });
   await expect(page.locator("textarea")).not.toHaveValue(source);
   await page.getByRole("button", { name: /Rust.*Wheel/ }).click();
   await expect(page.getByRole("button", { name: "Restore draft" })).toHaveCount(0);
@@ -105,14 +105,14 @@ test("opening examples preserves a draft with just a custom model name or librar
   const libraries = page.getByRole("combobox", { name: "Library set" });
   const restore = page.getByRole("button", { name: "Restore draft" });
   await model.fill("QC model");
-  await page.getByRole("button", { name: "CSV example" }).click();
-  await page.getByRole("button", { name: "NumPy example" }).click();
+  await page.getByRole("combobox", { name: "Load example" }).selectOption({ label: "CSV example" });
+  await page.getByRole("combobox", { name: "Load example" }).selectOption({ label: "NumPy example" });
   await page.reload();
   await restore.click();
   await expect(model).toHaveValue("QC model");
   await model.fill("");
   await libraries.selectOption("csv-v1");
-  await page.getByRole("button", { name: "Rayon example" }).click();
+  await page.getByRole("combobox", { name: "Load example" }).selectOption({ label: "Rayon example" });
   await restore.click();
   await expect(libraries).toHaveValue("csv-v1");
 });
@@ -184,7 +184,7 @@ test("Build and History explain a reserved NumPy name and a changed sign-in sess
   }
   await page.goto("/");
   await page.getByRole("button", { name: /Rust.*Wheel/ }).click();
-  await page.getByRole("button", { name: "NumPy example" }).click();
+  await page.getByRole("combobox", { name: "Load example" }).selectOption({ label: "NumPy example" });
   const name = page.getByRole("textbox", { name: "Module name" });
   for (const [module, code, message] of [
     ["numpy", "module_dependency_conflict", "Choose a different module name"],
@@ -302,7 +302,7 @@ test("the Rust editor loads the Rayon example and explains a build with the Core
   await expect(libraries).toHaveCount(0);
   await page.getByRole("button", { name: /Rust.*Wheel/ }).click();
   await expect(libraries).toHaveValue("core-v1");
-  await page.getByRole("button", { name: "Rayon example" }).click();
+  await page.getByRole("combobox", { name: "Load example" }).selectOption({ label: "Rayon example" });
   await expect(libraries).toHaveValue("rayon-v1");
   await expect(page.locator("textarea")).toHaveValue(/text\.par_lines\(\)/);
   const build = page.getByRole("button", { name: "Build wheel →" });
@@ -335,13 +335,30 @@ test("the NumPy example builds with its library set and shows the offline pip co
   });
   await page.goto("/");
   await page.getByRole("button", { name: /Rust.*Wheel/ }).click();
-  await page.getByRole("button", { name: "NumPy example" }).click();
+  await page.getByRole("combobox", { name: "Load example" }).selectOption({ label: "NumPy example" });
   await expect(page.getByRole("combobox", { name: "Library set" })).toHaveValue("numpy-v1");
   await expect(page.locator("textarea")).toHaveValue(/PyReadonlyArray1/);
   await page.getByRole("button", { name: "Build wheel →" }).click();
   await expect(page.getByText("Install offline", { exact: true })).toBeVisible();
   await expect(page.getByText(`py -3.14 -m pip download --only-binary=:all: --dest wheelhouse "./${filename}"`)).toBeVisible();
   await expect(page.getByText(`py -3.14 -m pip install --force-reinstall --no-index --find-links=wheelhouse "./wheelhouse/${filename}"`)).toBeVisible();
+});
+
+test("custom wheel version and model name survive reload in the local editor", async ({ page }) => {
+  await page.goto("/");
+  const model = page.getByRole("textbox", { name: "Model name" });
+  const version = page.getByRole("textbox", { name: "Wheel version" });
+  await expect(version).toHaveValue("0.1.0");
+  await model.fill("QA");
+  await version.fill("2.1rc1");
+  await page.reload();
+  await expect(model).toHaveValue("QA");
+  await expect(version).toHaveValue("2.1rc1");
+  await page.route("**/api/jobs", route => route.fulfill({ status: 400, json: {error:"invalid_version"} }));
+  const request = page.waitForRequest(req => req.url().endsWith("/api/jobs"));
+  await page.getByRole("button", { name: "Build wheel →" }).click();
+  expect((await request).postDataJSON()).toMatchObject({ modelName:"QA", wheelVersion:"2.1rc1" });
+  await expect(page.getByRole("alert")).toContainText("PEP 440");
 });
 
 test("the CSV example builds and can be rebuilt from its saved revision", async ({ page }) => {
@@ -364,7 +381,7 @@ test("the CSV example builds and can be rebuilt from its saved revision", async 
   });
   await page.goto("/");
   await page.getByRole("button", { name: /Rust.*Wheel/ }).click();
-  await page.getByRole("button", { name: "CSV example" }).click();
+  await page.getByRole("combobox", { name: "Load example" }).selectOption({ label: "CSV example" });
   const libraries = page.getByRole("combobox", { name: "Library set" });
   await expect(libraries).toHaveValue("csv-v1");
   await expect(page.locator("textarea")).toHaveValue(/totals_by_category/);
@@ -391,7 +408,7 @@ test("legacy drafts reopen and expired drafts discard the example backup", async
   }, source);
   await page.reload();
   await expect(page.locator("textarea")).toHaveValue(source);
-  await page.locator(".workspace-panel").getByRole("button", { name: "Class example", exact: true }).click();
+  await page.getByRole("combobox", { name: "Load example" }).selectOption({ label: "Class example" });
   await expect(page.getByRole("button", { name: "Restore draft" })).toBeVisible();
   await page.evaluate(() => {
     const saved = JSON.parse(sessionStorage.getItem("workspace")!);
@@ -401,7 +418,7 @@ test("legacy drafts reopen and expired drafts discard the example backup", async
   await expect(page.locator("textarea")).toHaveValue(/^def count_defects/);
   await expect(page.getByRole("button", { name: "Restore draft" })).toHaveCount(0);
   await page.getByRole("button", { name: /Rust.*Wheel/ }).click();
-  await page.getByRole("button", { name: "CSV example" }).click();
+  await page.getByRole("combobox", { name: "Load example" }).selectOption({ label: "CSV example" });
   await page.evaluate(() => {
     const key = "rustpy2wheel-rust-draft";
     const saved = JSON.parse(sessionStorage.getItem(key)!);

@@ -6,6 +6,47 @@
 
 บัญชีทั่วไปส่งงานเข้าคิวได้วันละ 5 ครั้ง เริ่มวันใหม่ตอนเที่ยงคืนเวลาไทย งานที่ Build ไม่ผ่านหลังเข้าคิวจะนับด้วย บัญชี GitHub เจ้าของ `thestreets1412` ใช้ได้ไม่จำกัด
 
+### Guest และเครื่อง Build สำหรับรุ่นถัดไป
+
+รุ่นใน workspace ให้ guest ส่งงานเข้าคิวได้หนึ่งครั้ง รวมงานที่คอมไพล์ไม่ผ่าน คิวเต็มและการส่งคำขอเดิมซ้ำไม่ใช้สิทธิ์เพิ่ม ประวัติส่วนตัวยังต้องล็อกอิน ช่องเวอร์ชันรับ PEP 440 เช่น `1.2.0` หรือ `2.3.0rc1` ร่างและประวัติเดิมใช้ `0.1.0` เมื่อเว้นชื่อโมเดล ระบบใช้ชื่อโมดูลแทน
+
+ก่อนเปิดบน Railway ให้เตรียมสิ่งต่อไปนี้
+
+1. ใช้ migration [เวอร์ชัน wheel](../../supabase/migrations/20261205050000_wheel_version.sql) และ [เพดานประวัติ](../../supabase/migrations/20261206001000_bound_revision_inserts.sql) ตามลำดับ ฐานข้อมูลจำกัดประวัติบัญชีทั่วไปที่ 20 รายการใหม่ต่อนาทีและ 512 รายการที่ยังเก็บอยู่ ผู้ใช้ลบรายการเก่าได้
+2. ติด persistent volume ให้เว็บหนึ่ง instance ค่าเริ่มต้นเก็บ SQLite ที่ `RAILWAY_VOLUME_MOUNT_PATH` หากตั้ง `PY2WHEEL_DATA_DIR` ให้ชี้ภายใน mount เว็บจะปิดสิทธิ์ guest ถ้าขาด volume การล้าง SQLite จะล้างประวัติการใช้สิทธิ์ด้วย
+3. ให้ทราฟฟิกสาธารณะผ่าน Railway HTTPS proxy เท่านั้น เว็บอ่าน `X-Real-IP` จาก proxy และบันทึก HMAC แยกระหว่าง IP กับเซสชัน ถ้าเคยใช้คีย์ใดคีย์หนึ่ง ระบบจะปฏิเสธงานใหม่ IPv6 นับตาม /64 ผู้ใช้ IP สาธารณะเดียวกันแชร์สิทธิ์ทดลอง การเปลี่ยนทั้ง IP และเซสชันอาจทำให้ระบบนับเป็นคนใหม่ [เอกสาร Railway](https://docs.railway.com/networking/public-networking/specs-and-limits)
+4. เตรียม Docker engine ส่วนตัวสำหรับ worker บน Linux amd64 แยกจากเครื่องที่รันบริการอื่น สร้าง image จาก Dockerfile ที่ราก repo แล้วเติม cache ด้วยซอร์สที่ทีมดูแลตามตัวอย่างข้างล่าง
+5. ตั้ง `PY2WHEEL_SANDBOX_IMAGE` ให้ตรงกับ image บน engine (production ใช้ image ID หรือ digest ของรุ่นที่ตรวจแล้ว) ให้เว็บติดต่อ engine ผ่าน `DOCKER_HOST` บน private network พร้อม mutual TLS โดยใช้ `DOCKER_TLS_VERIFY=1` และ `DOCKER_CERT_PATH` เก็บ credential นี้ไว้เฉพาะเว็บ เมื่อยังไม่ตั้ง image เว็บสาธารณะรับเฉพาะซอร์สที่ตรงกับตัวอย่าง หาก worker ที่ตั้งค่าไว้ล้มเหลว ระบบจะรายงานข้อผิดพลาด
+
+รันครั้งเดียวบนเครื่องดูแล Docker engine เพื่อเตรียม cache และ Windows SDK สำหรับ image รุ่นนั้น ตัวอย่างใช้ PowerShell จากราก repo
+
+~~~powershell
+docker build --platform linux/amd64 -t py2wheel-worker:release .
+if ($LASTEXITCODE -ne 0) { throw 'Worker image build failed' }
+$seedWorker = @'
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+from py2wheel.build.project import write_crate
+
+for profile in ("core-v1", "rayon-v1", "numpy-v1", "csv-v1"):
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        write_crate(root, "seed", "#[pyo3::pymodule] mod seed {}", profile)
+        subprocess.run(["cargo", "fetch", "--locked"], cwd=root, check=True)
+        if profile == "core-v1":
+            subprocess.run(["maturin", "build", "--release", "--locked", "--target",
+                            "x86_64-pc-windows-msvc"], cwd=root, check=True)
+'@
+$seedWorker | docker run --rm -i --mount type=volume,source=rp2w-cross-registry,target=/usr/local/cargo/registry `
+    --mount type=volume,source=rp2w-xwin-cache,target=/root/.cache/cargo-xwin `
+    -e CARGO_HOME=/usr/local/cargo -e PYO3_CROSS_LIB_DIR=/opt/python-libs -e PYO3_CROSS_PYTHON_VERSION=3.10 `
+    --entrypoint python py2wheel-worker:release -
+if ($LASTEXITCODE -ne 0) { throw 'Worker cache setup failed' }
+~~~
+
+งานที่รับจากเว็บอ่าน cache แบบ read-only ปิดเครือข่าย และจำกัด CPU, RAM, พื้นที่ชั่วคราวและเวลา หลัง deploy ให้ตรวจการ Build ตัวอย่าง การ Build ซอร์สที่แก้เอง และการใช้สิทธิ์ซ้ำผ่านหน้าเว็บ โควตา Build จำกัดงานที่เข้าคิว สำหรับทราฟฟิก HTTP ปริมาณสูงควรตั้ง rate limit ที่ ingress เพิ่ม
+
 ### เปิดบัญชี Supabase Auth
 
 1. เปิด GitHub ใน Supabase Auth และตั้ง GitHub OAuth App ให้ callback กลับไปที่ `https://<project-ref>.supabase.co/auth/v1/callback`

@@ -10,6 +10,10 @@ from uuid import UUID
 import requests
 
 
+class RevisionBudgetError(Exception):
+    pass
+
+
 class SourceRevisionConflict(Exception):
     """A submission ID already belongs to a different revision."""
 
@@ -97,7 +101,7 @@ class SupabaseAccount:
         filters = {"language": f"eq.{language}"} if language is not None else {}
         return self._read_revisions(
             access_token, owner_id=f"eq.{owner_id}", **filters,
-            select="submission_id,model_name,module_name,language,library_set,created_at",
+            select="submission_id,model_name,module_name,language,library_set,wheel_version,created_at",
             order="created_at.desc,submission_id.desc", offset=offset, limit=limit,
         )
 
@@ -119,16 +123,20 @@ class SupabaseAccount:
         return bool(rows)
 
     def save_source(self, access_token, owner_id, submission_id, model_name, module_name, language,
-                    source_code, library_set_id):
+                    source_code, library_set_id, wheel_version="0.1.0"):
         payload = dict(owner_id=owner_id, submission_id=str(UUID(submission_id)), model_name=model_name,
-                       module_name=module_name, language=language, source_code=source_code, library_set=library_set_id)
+                       module_name=module_name, language=language, source_code=source_code, library_set=library_set_id, wheel_version=wheel_version)
         response = self._revisions_request("POST", access_token, json=payload)
         if response.status_code == 201:
             return
+        if response.status_code in (409, 429):
+            message = response.json().get("message")
+            if message in ("revision_rate_limit", "revision_storage_full"):
+                raise RevisionBudgetError(message)
         if response.status_code != 409 or response.json().get("code") != "23505":
             response.raise_for_status()
             raise ValueError("Unexpected Supabase insert response")
-        fields = ("model_name", "module_name", "language", "source_code", "library_set")
+        fields = ("model_name", "module_name", "language", "source_code", "library_set", "wheel_version")
         existing = self.get_source(access_token, owner_id, submission_id, ",".join(fields))
         if existing is None:
             raise ValueError("Saved revision could not be confirmed")

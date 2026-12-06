@@ -1,11 +1,22 @@
 import json
 from pathlib import Path
 
+from packaging.version import Version
+
 from ..backend.rust import generate
 from ..config import MATURIN_VERSION, WHEEL_PYTHON_MIN, module_name
 from ..ir.nodes import Module, Signature
 from ..ir.types import Type
 from .library_sets import CORE_LIBRARY_SET, check_runtime_name, library_set
+
+
+def wheel_version(value: str) -> str:
+    if not isinstance(value, str) or not 1 <= len(value) <= 64:
+        raise ValueError("Invalid wheel version")
+    normalized = str(Version(value))
+    if len(normalized) > 64:
+        raise ValueError("Invalid wheel version")
+    return normalized
 
 
 def manifest(name: str, library_set_id: str = CORE_LIBRARY_SET) -> str:
@@ -29,7 +40,8 @@ crate-type = ["cdylib"]
 """
 
 
-def write_crate(root: Path, name: str, code: str, library_set_id: str = CORE_LIBRARY_SET) -> None:
+def write_crate(root: Path, name: str, code: str, library_set_id: str = CORE_LIBRARY_SET, *, version: str = "0.1.0") -> None:
+    version = wheel_version(version)
     selected = library_set(library_set_id)
     cargo_manifest = manifest(name, library_set_id)
     (root / "src").mkdir()
@@ -45,7 +57,7 @@ build-backend = "maturin"
 
 [project]
 name = "{name}"
-version = "0.1.0"
+version = "{version}"
 requires-python = ">={WHEEL_PYTHON_MIN}"
 {python_dependencies}
 [tool.maturin]
@@ -53,9 +65,9 @@ bindings = "pyo3"
 """, encoding="utf8")
 
 
-def write_project(root: Path, module: Module, name: str) -> None:
+def write_project(root: Path, module: Module, name: str, *, version: str = "0.1.0") -> None:
     """Populate a private staging directory for the typed Python frontend."""
-    write_crate(root, name, generate(module, name))
+    write_crate(root, name, generate(module, name), version=version)
     def stub(sig: Signature, receiver: str = "", owner: str = "") -> str:
         defaults = sig.default_values
         params = []

@@ -27,6 +27,7 @@ const initial = {
   name: "inspection_native",
   file: "inspection.py",
   modelName: "",
+  wheelVersion: "0.1.0",
   librarySet: CORE_LIBRARY_SET,
   retryId: "",
   jobId: "",
@@ -58,6 +59,7 @@ function restore(saved: Partial<typeof initial>, initial: typeof rustInitial) {
     source: saved.source ?? initial.source,
     file: saved.file ?? initial.file,
     name: saved.name ?? initial.name,
+    wheelVersion: saved.wheelVersion ?? "0.1.0",
     modelName: saved.modelName ?? "",
     librarySet: saved.librarySet ?? CORE_LIBRARY_SET,
     retryId: saved.retryId ?? "",
@@ -79,7 +81,7 @@ type Job = {
   stage?: "cargo" | "package" | "export";
   usage?: string;
 };
-type Target = { target: string; languages?: Mode[]; runner?: string | null };
+type Target = { guestBuildAvailable?: boolean; trialExamplesOnly?: boolean; target: string; languages?: Mode[]; runner?: string | null };
 const requestNotices: Partial<Record<number, Notice>> = {
   400: "invalidModule",
   409: "runnerBusy",
@@ -116,6 +118,7 @@ function Guide({ mode, language }: { mode: Mode; language: Language }) {
     ["count-rows", th ? "นับข้อความที่ซ้ำกัน" : "Count repeated rows"],
     ["reading", th ? "อ่านค่าที่อาจผิดรูป" : "Parse a reading"],
     ["guide-install", th ? "สร้างและติดตั้ง" : "Build and install"], ["errors", th ? "แก้ปัญหา" : "Troubleshooting"],
+    ...(mode === "rust" ? [["rust-libraries", th ? "เลือกชุดไลบรารี" : "Choosing a library set"]] : []),
     ["reference", referenceLabel],
   ];
   const [currentTopic, setCurrentTopic] = useState("workspace-tools");
@@ -149,13 +152,23 @@ function Guide({ mode, language }: { mode: Mode; language: Language }) {
       </aside>
       <article className="guide-article">
       <GuideLessons language={language} mode={mode} fn={mode === "rust" ? rustInitial : initial} cls={classExample(mode)} />
+      {mode === "rust" && <section id="rust-libraries" className="lesson">
+        <h2>{th ? "เลือกชุดไลบรารี Rust" : "Choosing a Rust library set"}</h2>
+        <p>{th ? "เลือกจากเมนูโหลดตัวอย่างเพื่อเปิดโค้ดพร้อมชุดไลบรารีที่ตรงกัน หากวางซอร์สเอง ให้เลือกชุดก่อน Build" : "Load an example to select its matching library set, or choose a set before building your own source."}</p>
+        <dl>
+          <dt>Core · PyO3</dt><dd>{th ? "สำหรับฟังก์ชันและคลาสทั่วไป เช่น add(2, 3)" : "For ordinary functions and classes, such as add(2, 3)."}</dd>
+          <dt>Rayon</dt><dd>{th ? "ใช้ par_lines() แบ่งการนับบรรทัดระหว่างคอร์ เหมาะกับข้อความขนาดใหญ่" : "Use par_lines() to count matching lines across cores in large texts."}</dd>
+          <dt>NumPy</dt><dd>{th ? "sum_array รับอาร์เรย์ float64 หนึ่งมิติ รวมถึง slice แบบ a[::2] สำหรับเครื่องออฟไลน์ ให้เตรียม NumPy wheel ให้ตรงรุ่น Python ตามคำสั่งหลัง Build" : "sum_array accepts a one-dimensional float64 array, including slices like a[::2]. For offline installation, collect the NumPy wheel for the destination Python using the commands shown after building."}</dd>
+          <dt>CSV</dt><dd>{th ? "totals_by_category รับข้อความ CSV ที่มีหัวตาราง category,amount แล้วรวมจำนวนเต็มตามกลุ่ม ติดตั้งได้โดยไม่ต้องเพิ่มแพ็กเกจ Python" : "totals_by_category reads CSV text with a category,amount header and totals integer amounts by category. No extra Python package is required."}</dd>
+        </dl>
+      </section>}
       <GuideReference language={language} mode={mode} />
       </article>
     </div>
   );
 }
 
-function App() {
+function App({ guest = false }: { guest?: boolean }) {
   const guidePage = new URLSearchParams(location.search).get("page") === "guide";
   const [language, setLanguage] = useState(preferredLanguage);
   const [sending, setSending] = useState(false);
@@ -253,7 +266,7 @@ function App() {
           ))}
         </div>
         {guidePage ? <Guide mode={mode} language={language} /> :
-          <Workspace key={mode} mode={mode} language={language} sending={sending} setSending={setSending}
+          <Workspace guest={guest} key={mode} mode={mode} language={language} sending={sending} setSending={setSending}
             editorHeight={editorHeight} setEditorHeight={setEditorHeight}
             openInMode={(draft, value) => {
               unsavedDrafts.set(draftKey(value), { ...draft, until: Date.now() + 86400000 });
@@ -273,8 +286,8 @@ function App() {
   </>);
 }
 
-function Workspace({ mode, language, sending, setSending, editorHeight, setEditorHeight, openInMode }: {
-  mode: Mode; language: Language; sending: boolean; setSending: (value: boolean) => void;
+function Workspace({ guest, mode, language, sending, setSending, editorHeight, setEditorHeight, openInMode }: {
+  guest: boolean; mode: Mode; language: Language; sending: boolean; setSending: (value: boolean) => void;
   editorHeight: number; setEditorHeight: (value: number) => void;
   openInMode: (draft: HistoryDraft, mode: Mode) => void;
 }) {
@@ -291,6 +304,8 @@ function Workspace({ mode, language, sending, setSending, editorHeight, setEdito
   } : base;
   const seed = rust ? rustInitial : initial;
   const classSeed = classExample(mode);
+  const examples: [string, typeof initial][] = [[text.functionExample, seed], [text.classExample, classSeed]];
+  if (rust) examples.push([base.rust.rayonExample, rayonExample], [base.rust.numpyExample, numpyExample], [base.rust.csvExample, csvExample]);
   const [previewClass, setPreviewClass] = useState(false);
   const preview = previewClass ? classSeed : seed;
   const storageKey = draftKey(mode);
@@ -430,7 +445,7 @@ function Workspace({ mode, language, sending, setSending, editorHeight, setEdito
         && draft.librarySet === next.librarySet) return;
     const isExample = (rust ? [seed, classSeed, rayonExample, numpyExample, csvExample] : [seed, classSeed]).some(item =>
       item.source === draft.source && item.file === draft.file && item.name === draft.name
-      && item.librarySet === draft.librarySet && item.modelName === draft.modelName);
+      && item.librarySet === draft.librarySet && item.wheelVersion === draft.wheelVersion && item.modelName === draft.modelName);
     if (!isExample) setBeforeSample(draft);
     edit(next);
   }
@@ -449,21 +464,28 @@ function Workspace({ mode, language, sending, setSending, editorHeight, setEdito
       const r = await fetch("/api/jobs", {
         method: "POST",
         headers: mutationHeaders(),
-        body: JSON.stringify({ id, module: draft.name, modelName: draft.modelName,
+        body: JSON.stringify({ id, module: draft.name, wheelVersion: draft.wheelVersion, modelName: draft.modelName,
           source: draft.source, language: mode, librarySet: draft.librarySet ?? CORE_LIBRARY_SET }),
       });
       if (!r.ok) {
         const error = (await r.json().catch(() => null))?.error;
         const retry = r.status === 429 || error === "source_save_failed" || error === "runner_busy_source_saved";
-        if (r.status === 429 || error === "runner_busy_source_saved") setBuildHistoryVersion(version => version + 1);
-        if (r.status >= 500 && !retry) throw Error();
+        if ((r.status === 429 && error === "Too Many Requests") || error === "runner_busy_source_saved") setBuildHistoryVersion(version => version + 1);
+        if (r.status >= 500 && !retry && error !== "guest_unavailable") throw Error();
         setDraft((d) => ({ ...d, jobId: "", retryId: retry ? id : "" }));
         const notice = ({
           source_save_failed: "sourceSaveFailed",
           runner_busy_source_saved: "runnerBusySourceSaved",
+          revision_rate_limit: "revisionRate",
+          revision_storage_full: "revisionFull",
           source_conflict: "sourceConflict",
           sign_in_required: "signInRequired",
           session_changed: "sessionChanged",
+          invalid_version: "invalidVersion",
+          guest_unavailable: "guestUnavailable",
+          sandbox_required: "sandboxRequired",
+          guest_example_required: "guestExample",
+          guest_limit: "guestLimit",
           invalid_source: "invalidSource",
           module_dependency_conflict: "moduleDependencyConflict",
         } as Partial<Record<string, Notice>>)[error];
@@ -491,6 +513,13 @@ function Workspace({ mode, language, sending, setSending, editorHeight, setEdito
     field.focus();
     field.setSelectionRange(start, start + (chars[column - 1]?.length ?? 0));
   }
+  const exampleMenu = (
+    <select aria-label={language === "th" ? "โหลดตัวอย่าง" : "Load example"} value="" disabled={busy}
+      onChange={event => useExample(examples[Number(event.target.value)][1])}>
+      <option value="" disabled>{language === "th" ? "โหลดตัวอย่าง…" : "Load example…"}</option>
+      {examples.map(([label], index) => <option key={label} value={index}>{label}</option>)}
+    </select>
+  );
   return (
         <div className="layout">
           <section className="workspace-panel" aria-label={text.builder}>
@@ -508,12 +537,7 @@ function Workspace({ mode, language, sending, setSending, editorHeight, setEdito
                     {language === "th" ? "คืนร่างเดิม" : "Restore draft"}
                   </button>
                 )}
-                <button disabled={busy} onClick={() => useExample(seed)}>
-                  {text.functionExample}
-                </button>
-                <button disabled={busy} onClick={() => useExample(classSeed)}>
-                  {text.classExample}
-                </button>
+                {!rust && exampleMenu}
               </div>
             </div>
             {rust && (
@@ -528,15 +552,7 @@ function Workspace({ mode, language, sending, setSending, editorHeight, setEdito
                     <option value={CSV_LIBRARY_SET}>{base.rust.csvSet}</option>
                   </select>
                 </label>
-                <button type="button" disabled={busy} onClick={() => useExample(rayonExample)}>
-                  {base.rust.rayonExample}
-                </button>
-                <button type="button" disabled={busy} onClick={() => useExample(numpyExample)}>
-                  {base.rust.numpyExample}
-                </button>
-                <button type="button" disabled={busy} onClick={() => useExample(csvExample)}>
-                  {base.rust.csvExample}
-                </button>
+                {exampleMenu}
               </div>
             )}
             <div className="editor">
@@ -708,6 +724,12 @@ function Workspace({ mode, language, sending, setSending, editorHeight, setEdito
               <p className="sample">{text.example} <code>{'totals_by_category("category,amount\\nParts,5\\nParts,7")'}</code>{" "}
                 → <b>{'{"Parts": 12}'}</b></p>
             )}
+            {guest && <p className="sample">{target?.guestBuildAvailable === false ? text.notices.guestUnavailable : language === "th"
+              ? "ทดลอง Build ได้ 1 ครั้งต่อเบราว์เซอร์และเครือข่าย รวมงานที่คอมไพล์ไม่ผ่าน"
+              : "One trial build per browser and network, including builds that fail to compile."}
+              {" "}<a href="#private-history">{language === "th" ? "บัญชีและประวัติ" : "Account and history"}</a>
+            </p>}
+            {target?.trialExamplesOnly && <p>{language === "th" ? "เครื่องนี้เปิดให้ Build จากเมนูโหลดตัวอย่างเท่านั้น" : "This runner accepts built-in examples only."}</p>}
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -725,17 +747,21 @@ function Workspace({ mode, language, sending, setSending, editorHeight, setEdito
                   onChange={(e) => edit({ name: e.target.value })}
                 />
               </label>
-              {usesSupabaseAccounts() && <label>
+              <label>
                 {text.modelName}
-                <input disabled={busy} value={draft.modelName} placeholder={draft.name}
+                <input maxLength={256} disabled={busy} value={draft.modelName} placeholder={draft.name}
                   onChange={(e) => edit({ modelName: e.target.value })} />
-              </label>}
+              </label>
+              <label>{language === "th" ? "เวอร์ชัน wheel" : "Wheel version"}
+                <input required maxLength={64} disabled={busy} value={draft.wheelVersion} placeholder="1.2.0"
+                  onChange={event => edit({ wheelVersion: event.target.value })} />
+              </label>
               <label>
                 {text.target}
                 <output>{target?.target ?? (target === null ? text.notices.runnerUnavailable : text.loadingTarget)}</output>
                 {target?.runner && <small>{target.runner}</small>}
               </label>
-              <button className="primary" disabled={busy || !supported}>
+              <button className="primary" disabled={busy || !supported || (guest && target?.guestBuildAvailable === false)}>
                 {busy ? text.busy : `${text.build} →`}
               </button>
             </form>
@@ -916,7 +942,7 @@ if (new URLSearchParams(location.search).get("page") === "guide") {
       if (!response.ok) throw Error(String(response.status));
       const account = await response.json();
       setDraftScope(account.draftScope);
-      root.render(<App />);
+      root.render(<App guest={!account.user} />);
     })
     .catch(() => {
       const th = navigator.language.toLowerCase().startsWith("th");

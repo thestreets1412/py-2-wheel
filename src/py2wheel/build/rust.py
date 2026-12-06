@@ -1,5 +1,6 @@
 """Build trusted, single-file PyO3 functions with the project's locked dependencies."""
 import json
+import os
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -59,14 +60,14 @@ def cross_diagnostic(log: BuildLog, source: str, prefix: str) -> CompileError | 
 
 
 def build_rust(source: str, name: str, output: Path, report: Callable[[BuildLog], None] | None = None,
-               *, library_set_id: str = CORE_LIBRARY_SET) -> Path:
+               *, library_set_id: str = CORE_LIBRARY_SET, version: str = "0.1.0") -> Path:
     module_name(name)
     source = source.replace("\r\n", "\n").replace("\r", "\n")
     prefix = f'#[pyo3::pymodule(name = "{name}")]\nmod extension {{\nuse pyo3::prelude::*;\n'
     with TemporaryDirectory(prefix="rust2wheel-") as temp:
         root = Path(temp)
-        write_crate(root, name, prefix + source + "\n}\n", library_set_id)
-        if cross_python_library() is not None:
+        write_crate(root, name, prefix + source + "\n}\n", library_set_id, version=version)
+        if cross_python_library() is not None or os.getenv("PY2WHEEL_SANDBOX_IMAGE"):
             try:
                 return package_wheel(root, name, output, report)
             except BuildError as exc:

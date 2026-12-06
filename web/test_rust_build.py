@@ -53,6 +53,7 @@ for invalid, error in (
 
 def submit_and_wait(client, url, source, library_set=None):
     data = dict(id=uuid4().hex, language="rust", module="math_native", source=source)
+    data["wheelVersion"] = "2.3.0rc1"
     if library_set is not None:
         data["librarySet"] = library_set
     response = client.post(url, json=data, timeout=10)
@@ -71,7 +72,7 @@ def submit_and_wait(client, url, source, library_set=None):
     raise AssertionError("Rust build timed out")
 
 
-@pytest.mark.parametrize("library_set", [None, "rayon-v1", "numpy-v1", "csv-v1"])
+@pytest.mark.parametrize("library_set", ["diagnostic", None, "rayon-v1", "numpy-v1", "csv-v1"])
 def test_rust_guest_download_and_source_coordinates(tmp_path, library_set):
     with ThreadPoolExecutor(max_workers=1) as pool, make_server("127.0.0.1", 0, None) as http:
         http.set_app(create_app(Workspace(tmp_path, pool, TARGET), http.server_port))
@@ -81,13 +82,14 @@ def test_rust_guest_download_and_source_coordinates(tmp_path, library_set):
         try:
             with requests.Session() as client:
                 client.trust_env = False
-                if library_set is None:
+                if library_set == "diagnostic":
                     bad_line = '\t/* ทดสอบ 🦀 */ "wrong"'
                     source = "#[pyfunction]\r\nfn broken() -> i64 {\r\n" + bad_line + "\r\n}"
                     url, failed = submit_and_wait(client, jobs, source)
                     assert failed["status"] == "failed" and "mismatched types" in failed["error"], failed
                     assert (failed["line"], failed["column"]) == (3, bad_line.index('"') + 1)
                     assert client.get(url + "/wheel", timeout=10).status_code == 404
+                    return
 
                 extra = {"rayon-v1": "rayon_count_lines.rs", "numpy-v1": "numpy_array_sum.rs",
                          "csv-v1": "csv_category_totals.rs"}.get(library_set)
@@ -98,7 +100,7 @@ def test_rust_guest_download_and_source_coordinates(tmp_path, library_set):
                 response = client.get(url + "/wheel", timeout=10)
                 response.raise_for_status()
                 assert hashlib.sha256(response.content).hexdigest() == ready["sha256"]
-                assert "-cp310-abi3-" in ready["filename"]
+                assert "-2.3.0rc1-cp310-abi3-" in ready["filename"]
                 wheel = tmp_path / ready["filename"]
                 wheel.write_bytes(response.content)
                 with requests.Session() as stranger:

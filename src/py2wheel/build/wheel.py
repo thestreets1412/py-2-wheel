@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from ..config import WHEEL_PYTHON_MIN, module_name
 from ..ir.nodes import Module
 from .project import write_project
+from .sandbox import build_in_sandbox
 
 WINDOWS_TARGET = "x86_64-pc-windows-msvc"
 WINDOWS_PLATFORM = "win_amd64"
@@ -55,12 +56,12 @@ def run(stage: str, command: list[str], cwd: Path, report: Callable[[BuildLog], 
         raise BuildError(event)
 
 
-def build(module: Module, name: str, output: Path, report: Callable[[BuildLog], None] | None = None) -> Path:
+def build(module: Module, name: str, output: Path, report: Callable[[BuildLog], None] | None = None, *, version: str = "0.1.0") -> Path:
     module_name(name)
     with TemporaryDirectory(prefix="py2wheel-") as temp:
         root = Path(temp)
-        write_project(root, module, name)
-        if cross_python_library() is None:
+        write_project(root, module, name, version=version)
+        if cross_python_library() is None and not os.getenv("PY2WHEEL_SANDBOX_IMAGE"):
             run("cargo check", ["cargo", "check", "--locked"], root, report)
         return package_wheel(root, name, output, report)
 
@@ -85,14 +86,24 @@ def package_wheel(root: Path, name: str, output: Path, report: Callable[[BuildLo
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     libraries = cross_python_library()
-    if libraries is None:
+    if os.getenv("PY2WHEEL_SANDBOX_IMAGE"):
+        try:
+            build_in_sandbox(root)
+        except RuntimeError as exc:
+            event = BuildLog("maturin build", ("docker", "run"), 1, "", str(exc))
+            if report:
+                report(event)
+            raise BuildError(event) from exc
+        command = None
+    elif libraries is None:
         command = [sys.executable, "-I", "-m", "maturin", "build", "--locked", "--release",
                    "--interpreter", sys.executable, "--out", "wheels"]
     elif os.getenv("PY2WHEEL_DOCKER_PYTHON_LIBS"):
         command = cross_command(root, libraries)
     else:
         command = ["maturin", "build", "--locked", "--release", "--target", WINDOWS_TARGET, "--out", "wheels"]
-    run("maturin build", command, root, report)
+    if command is not None:
+        run("maturin build", command, root, report)
     wheels = list((root / "wheels").glob("*.whl"))
     if len(wheels) != 1:
         raise RuntimeError(f"expected one wheel from Maturin, found {len(wheels)}")
