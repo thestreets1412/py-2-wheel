@@ -2,7 +2,7 @@
 
 **งานถัดไป** รอข้อมูลดัชนีและคำค้นจาก Google นัดตรวจซ้ำหนึ่งครั้งวันที่ 3 มกราคม 2027 เวลา 10:00 น. ตามเวลาไทย ส่วนงาน Build ซอร์สที่เขียนเองยังรอ isolated worker ปัจจุบันทั้ง guest และสมาชิก Build ได้เฉพาะซอร์สตัวอย่าง [เปิด workspace](https://py-2-wheel-production.up.railway.app/#workspace) · [คู่มือ typed Python](https://py-2-wheel-production.up.railway.app/guides/typed-python-to-windows-wheel/)
 
-ฐานแอปที่รันจริงคือ `daed7c2` บน `codex/rust-library-release` บริการคือ `py-2-wheel` ใน environment `production` ของ project `ideal-illumination` ส่วน `main` มี commit `781a330` ซึ่งเพิ่มลิงก์ไปยังเว็บและคู่มือใน README สำหรับผู้เข้าชม GitHub
+ฐานแอปที่รันจริงคือ `fcea70c` บน `codex/rust-library-release` บริการคือ `py-2-wheel` ใน environment `production` ของ project `ideal-illumination` ส่วน `main` มี commit `781a330` ซึ่งเพิ่มลิงก์ไปยังเว็บและคู่มือใน README สำหรับผู้เข้าชม GitHub
 
 ## ข้อกำหนดการใช้งาน Phase 1–3
 
@@ -16,16 +16,18 @@
 
 ## รีวิว UI ตั้งแต่เลือกตัวอย่างถึงเปิดประวัติ
 
-- แผนในแชตกำหนด 4 Phase คือข้อมูลก่อน Build การอ่านคู่มือ จาก Build ไปถึง import และการเปิดงานเดิม พร้อมเกณฑ์ร่วมสำหรับไทยและอังกฤษบนมือถือและเดสก์ท็อป งานรีวิวอยู่ใน working tree ของ `codex/rust-library-release` บนฐาน `842cef2`
+- แผนในแชตกำหนด 4 Phase คือข้อมูลก่อน Build การอ่านคู่มือ จาก Build ไปถึง import และการเปิดงานเดิม พร้อมเกณฑ์ร่วมสำหรับไทยและอังกฤษบนมือถือและเดสก์ท็อป งานรีวิวรวมอยู่ใน `4f56c9c` บน `codex/rust-library-release`
 - แก้การเปิดประวัติที่ตอบช้าแล้วทับร่างที่เพิ่งแก้หรือสลับโหมด เปิดประวัติได้แม้โหลดข้อมูลเครื่อง Build ล้มเหลว และลองโหลดเครื่องหรือรายการประวัติใหม่ได้จากหน้าเดิม การออกจากระบบกลับไปหน้า Guest ได้แม้เบราว์เซอร์บล็อกการลบร่าง [History](../web/src/History.tsx) · [ขอบเขตของร่าง](../web/src/account.ts)
 - ร่างที่เก็บไว้แล้วมีบางช่องผิดชนิดเปิดได้โดยรักษาค่าที่ถูกต้อง และข้อความผลการคัดลอกคำสั่งเปลี่ยนตามภาษาที่เลือก [Workspace](../web/src/main.tsx) · [ปุ่มคัดลอก](../web/src/CopyCommand.tsx)
 - Playwright บน Edge ผ่าน 41 กรณี รวมหน้า Workspace และคู่มือทั้งสองภาษาที่ความกว้าง 390 และ 1280 พิกเซล ชุด Flask/API ผ่าน 14 กรณี และทดสอบ Rust จริง 2 กรณี ได้แก่ตำแหน่งข้อผิดพลาดและดาวน์โหลด ติดตั้ง เรียกใช้ CSV wheel บน Windows การทดสอบสมาชิกใช้ข้อมูลบัญชีจำลอง ขั้นต่อไปก่อนยืนยันบน Railway คือเปิดงานข้ามเซสชันด้วยบัญชี GitHub จริงหลังเผยแพร่ [เทสต์ UI](../web/tests/workspace.spec.ts) · [เทสต์ wheel](../web/test_rust_build.py)
 
-- ทดสอบครบเส้นทางบน Edge ที่ต่อกับ Flask จริงในเครื่อง เลือก Rust → CSV ยอมรับข้อกำหนด กด Build แล้วดาวน์โหลด `csv_category_totals-0.1.0-cp310-abi3-win_amd64.whl` นำคำสั่งติดตั้งและ import ที่หน้าเว็บแสดงไปรันใน Python environment ใหม่บน Windows แบบออฟไลน์ ได้ผล `{'Parts': 12}` ตรงกับข้อมูล 5 + 7 รุ่นนี้ยังไม่ได้ deploy
+- ทดสอบครบเส้นทางบน Edge ที่ต่อกับ Flask จริงในเครื่อง เลือก Rust → CSV ยอมรับข้อกำหนด กด Build แล้วดาวน์โหลด `csv_category_totals-0.1.0-cp310-abi3-win_amd64.whl` นำคำสั่งติดตั้งและ import ที่หน้าเว็บแสดงไปรันใน Python environment ใหม่บน Windows แบบออฟไลน์ ได้ผล `{'Parts': 12}` ตรงกับข้อมูล 5 + 7
+- รอบเผยแพร่เพิ่มกรณีกด “Choose an example” ก่อนโหลดบัญชีเสร็จ และกรณีที่ร่างข้อกำหนดบนเว็บสาธารณะเปิดให้อ่านโดยไม่บันทึกการยอมรับ ผ่าน Playwright บน Edge 43 กรณี และ Flask/API 15 กรณี
 
 ## Production ล่าสุด
 
-- Deploy ผ่าน Railway CLI จาก archive ของ Git `daed7c2` ที่ push ขึ้น `codex/rust-library-release` แล้ว Deployment ล่าสุดคือ `9aee407f-85ed-4d4f-9ac2-04b6dccceb09` สถานะ SUCCESS ไฟล์นอก Git ที่อยู่เฉพาะในเครื่องคือ `.agents/`, `docs/superpowers/`, `skills-lock.json` และ `supabase/.temp/`
+- Deploy ผ่าน Railway CLI จาก archive ของ Git `fcea70c` ที่ push ขึ้น `codex/rust-library-release` แล้ว Deployment `8ba61b52-5261-4460-a4bd-04a7e81dbbfd` ขึ้น `SUCCESS` ไฟล์นอก Git ที่อยู่เฉพาะในเครื่องคือ `.agents/`, `docs/superpowers/`, `skills-lock.json` และ `supabase/.temp/` [Railway deployment](https://railway.com/project/edd10201-170c-4089-9227-09e8d36365c1/service/7e22c53f-f534-4a7a-ad99-94b00ee821b6?id=8ba61b52-5261-4460-a4bd-04a7e81dbbfd)
+- ตรวจหน้าแรก คู่มือ `robots.txt` `sitemap.xml` และร่างข้อกำหนดทั้งสองภาษาได้ HTTP 200 บน production ส่วน History ตอบ 401 สำหรับ Guest และ GitHub sign-in ส่งต่อด้วย 302 บน Edge ที่ 390 พิกเซล กดเลือกตัวอย่างระหว่างโหลดบัญชีแล้วเมนูรับโฟกัสเมื่อพร้อม เลือก Rust → CSV เห็น Windows x64 และปุ่ม Build พร้อมใช้โดยไม่ต้องยอมรับร่าง จากนั้นเปิดคู่มือภาษาไทยในธีมสว่างได้ รอบนี้ยังไม่ได้ส่ง Build หรือเปิด History ด้วยบัญชีจริงบน production
 - ตรวจ `robots.txt`, `sitemap.xml` และหน้า HTML ทั้งสองโดยไม่ล็อกอินบน Railway ได้ HTTP 200 ยืนยันสิทธิ์ URL-prefix ใน Search Console ด้วยแท็ก HTML แล้ว และ sitemap ขึ้น Success โดย Google พบ 2 URL [robots.txt](https://py-2-wheel-production.up.railway.app/robots.txt) · [Sitemaps ใน Search Console](https://search.google.com/search-console/sitemaps?resource_id=https%3A%2F%2Fpy-2-wheel-production.up.railway.app%2F)
 - วันที่ 6 ธันวาคม 2026 ทั้งสอง URL มีสถานะ `Discovered - currently not indexed` แต่ Live Test ขึ้น `URL is available to Google` ทั้งคู่ คำขอ Request indexing ทั้งสองครั้งติดโควตารายวัน รายงาน Performance ช่วง 28 วันยังประมวลผลและไม่มีข้อมูลคำค้นให้รายงาน [Performance](https://search.google.com/search-console/performance/search-analytics?resource_id=https%3A%2F%2Fpy-2-wheel-production.up.railway.app%2F&num_of_days=28)
 - Railway ยัง deploy อัตโนมัติจาก `main` การอัปเดต README ที่ `781a330` ทำให้ deployment `729794a4-d817-4618-a8e0-9e0abd0255c5` เอาโค้ดเก่าที่ใช้ HTTP Basic Auth กลับขึ้นชั่วคราว จึงต้อง deploy archive ของ `995e454` ซ้ำ หาก push เข้า `main` ก่อนรวมโค้ดรุ่นสาธารณะ ให้ตรวจหน้าเว็บโดยไม่ล็อกอินหลัง Railway deploy
