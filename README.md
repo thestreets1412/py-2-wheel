@@ -4,6 +4,11 @@ Write Python. Compile to Rust. Deploy as a Wheel.
 
 Py2Wheel เป็นคอมไพเลอร์ AOT สำหรับฟังก์ชันและคลาส Python ที่ระบุชนิดข้อมูล เครื่องมือจะแปลงซอร์สเป็น typed IR สร้างโค้ด Rust และ PyO3 bindings แล้วใช้ Cargo กับ Maturin สร้าง wheel ที่เรียกใช้จาก Python ได้โดยตรง
 
+- [ลอง Build บนเว็บ rustpy2wheel](https://py-2-wheel-production.up.railway.app/#workspace) เลือกตัวอย่าง typed Python หรือ Rust แล้วดาวน์โหลด wheel สำหรับ Windows x64 โดยไม่ต้องติดตั้งเครื่องมือ Build
+- [ทำตามตัวอย่างบน Windows (ภาษาอังกฤษ)](https://py-2-wheel-production.up.railway.app/guides/typed-python-to-windows-wheel/) สร้าง wheel จาก `count_defects` ติดตั้งด้วย `pip` แล้วเรียกฟังก์ชันจาก Python
+
+สำหรับการ Build ในเครื่อง ใช้คำสั่ง CLI `py2wheel` ตามขั้นตอนด้านล่าง
+
 ## ติดตั้งบนเครื่อง build
 
 ต้องมี CPython 3.10 ขึ้นไป, Rust stable พร้อม Cargo และสำหรับ Windows x64 ต้องมี MSVC C++ Build Tools กับ Windows SDK ชุดคำสั่ง PowerShell นี้ใช้ virtual environment โดยไม่ต้อง activate

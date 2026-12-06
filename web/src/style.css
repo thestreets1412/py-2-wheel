@@ -284,6 +284,33 @@ h1 em {
   color: #bec1cc;
   font-size: 16px;
 }
+.intro h1 {
+  font-size: clamp(32px, 4.2vw, 52px);
+  letter-spacing: -0.04em;
+}
+.intro h1 em {
+  white-space: nowrap;
+}
+:lang(th) .intro h1 {
+  letter-spacing: normal;
+}
+.intro .intro-action {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 16px;
+  border-radius: 8px;
+  text-decoration: none;
+}
+.intro-guide {
+  display: block;
+  width: fit-content;
+  margin-top: 10px;
+  color: #bec1cc;
+  text-underline-offset: 3px;
+}
+.wheel-tutorial {
+  max-width: 820px;
+}
 .disc-art {
   position: absolute;
   z-index: -1;

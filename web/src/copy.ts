@@ -6,8 +6,11 @@ export const copy = {
     navigation: "เมนูหลัก",
     language: "ภาษา",
     workspace: "พื้นที่ทำงาน",
+    introTitle: "สร้าง Python wheel สำหรับ",
     tagline:
-      "เขียนฟังก์ชันหรือคลาส เลือกชื่อโมดูล แล้วนำ wheel ไปติดตั้งด้วย pip บน Windows",
+      "สร้างไฟล์ .whl จากตัวอย่าง typed Python หรือ Rust ที่มีให้ แล้วติดตั้งด้วย pip บน Windows",
+    tryExample: "ลอง Build ตัวอย่าง",
+    typedPythonTutorial: "คู่มือ typed Python (ภาษาอังกฤษ)",
     modeLabel: "ภาษาของซอร์สโค้ด",
     unsupported: (name: string) => `เครื่อง build นี้ยังไม่รองรับ ${name} ให้ใช้ runner รุ่นที่รองรับแล้วรีเฟรชหน้านี้`,
     rust: {
@@ -91,8 +94,11 @@ export const copy = {
     navigation: "Main navigation",
     language: "Language",
     workspace: "Workspace",
+    introTitle: "Python wheels for",
     tagline:
-      "Write a function or class, name your module, and install the wheel on Windows with pip.",
+      "Build a .whl from a built-in typed Python or Rust example, then install it with pip on Windows.",
+    tryExample: "Try an example build",
+    typedPythonTutorial: "Follow the typed Python tutorial",
     modeLabel: "Source language",
     unsupported: (name: string) => `This runner does not support ${name}. Start a compatible runner and refresh this page.`,
     rust: {

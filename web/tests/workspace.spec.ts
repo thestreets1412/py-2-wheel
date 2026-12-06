@@ -7,6 +7,52 @@ test.beforeEach(async ({ page }) => {
   }));
 });
 
+test("homepage metadata and introduction are available without JavaScript", async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ baseURL, javaScriptEnabled: false });
+  try {
+    const page = await context.newPage();
+    await page.goto("/");
+    await expect(page).toHaveTitle("Build Python Wheels for Windows x64 | rustpy2wheel");
+    await expect(page.locator('meta[name="description"]')).toHaveAttribute("content", /typed Python or Rust/);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Python wheels for Windows x64");
+    await expect(page.getByRole("link", { name: "Try an example build" })).toHaveAttribute("href", "#workspace");
+  } finally {
+    await context.close();
+  }
+});
+
+test("the typed Python tutorial is linked and readable without JavaScript", async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ baseURL, javaScriptEnabled: false });
+  try {
+    const page = await context.newPage();
+    await page.goto("/");
+    await page.getByRole("link", { name: "Follow the typed Python tutorial" }).click();
+    await expect(page).toHaveURL(/\/guides\/typed-python-to-windows-wheel\/$/);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Compile typed Python to a Windows wheel");
+    await expect(page.locator("pre").first()).toContainText("def count_defects(");
+    await expect(page.locator("pre").last()).toContainText("pip install --no-index");
+    await page.getByRole("link", { name: "Open the wheel builder" }).click();
+    await expect(page).toHaveURL(/\/#workspace$/);
+  } finally {
+    await context.close();
+  }
+});
+
+for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 740 }]) {
+  test(`homepage links to the example picker at ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.goto("/");
+    await expect(page.getByRole("combobox", { name: "Load example" })).toBeVisible();
+    const action = page.getByRole("link", { name: "Try an example build" });
+    await expect(action).toBeInViewport();
+    await action.click();
+    await expect(page).toHaveURL(/\/#workspace$/);
+    const examples = page.getByRole("combobox", { name: "Load example" });
+    await expect(examples).toBeInViewport();
+    await expect(examples.locator("option:not(:disabled)").first()).toBeAttached();
+  });
+}
+
 test("GitHub is the only sign-in option and remains usable on a narrow screen", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   await page.route("**/api/account", route => route.fulfill({
@@ -326,11 +372,15 @@ test("the NumPy example builds with its library set and shows the offline pip co
   }));
   await page.route("**/api/history?*", route => route.fulfill({ json: [] }));
   const filename = "numpy_array_sum-0.1.0-cp310-abi3-win_amd64.whl";
+  const readyJob = { module: "numpy_array_sum", librarySet: "numpy-v1", status: "ready", filename };
+  await page.route("**/api/jobs/*", route => route.fulfill({
+    json: { id: new URL(route.request().url()).pathname.split("/").at(-1), ...readyJob },
+  }));
   await page.route("**/api/jobs", route => {
     const request = route.request().postDataJSON();
     expect(request).toMatchObject({ module: "numpy_array_sum", language: "rust", librarySet: "numpy-v1" });
     return route.fulfill({
-      status: 202, json: { id: request.id, module: request.module, librarySet: "numpy-v1", status: "ready", filename },
+      status: 202, json: { id: request.id, ...readyJob },
     });
   });
   await page.goto("/");

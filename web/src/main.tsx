@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { copy, type Language, type Notice, type SourceLanguage as Mode } from "./copy";
-import "./style.css";
 import { indent } from "./indent";
 import { CORE_LIBRARY_SET, CSV_LIBRARY_SET, History, NUMPY_LIBRARY_SET, RAYON_LIBRARY_SET, type HistoryDraft } from "./History";
 import { mutationHeaders, setDraftScope, usesSupabaseAccounts } from "./account";
@@ -180,13 +179,16 @@ function App({ guest = false }: { guest?: boolean }) {
     const root = document.documentElement;
     const measure = () => root.style.setProperty("--navbar-height", header.offsetHeight + "px");
     measure();
+    if (!guidePage && location.hash === "#workspace") {
+      document.getElementById("workspace")?.scrollIntoView();
+    }
     const observer = new ResizeObserver(measure);
     observer.observe(header);
     return () => {
       observer.disconnect();
       root.style.removeProperty("--navbar-height");
     };
-  }, []);
+  }, [guidePage]);
   const text = copy[language];
   const [mode, setMode] = useState<Mode>(() => {
     const requested = new URLSearchParams(location.search).get("mode");
@@ -251,17 +253,19 @@ function App({ guest = false }: { guest?: boolean }) {
         </div>
       </header>
       <main>
-        {guidePage ? <h1 className="guide-heading">{text.guideTitle}</h1> : <div className="intro">
+        {guidePage ? <h1 className="guide-heading">{text.guideTitle}</h1> : <section className="intro">
           <div className="intro-copy">
-            <h1 lang="en">Wheel <em>builder</em></h1>
+            <h1>{text.introTitle} <em>Windows x64</em></h1>
             <p>{text.tagline}</p>
+            <a className="primary intro-action" href="#workspace">{text.tryExample}</a>
+            <a className="intro-guide" href="/guides/typed-python-to-windows-wheel/">{text.typedPythonTutorial}</a>
           </div>
           <div className="disc-art" aria-hidden="true" />
-        </div>}
+        </section>}
         <div id="workspace" className="mode-bar" role="group" aria-label={text.modeLabel}>
           {(["python", "rust"] as const).map(value => (
             <button key={value} disabled={sending} aria-pressed={mode === value} onClick={() => selectMode(value)}>
-              <span>{value === "python" ? "Python" : "Rust"} <span aria-hidden="true">→</span> Wheel</span>
+                <span>{value === "python" ? "Python" : "Rust"} <span aria-hidden="true">→</span> Wheel</span>
             </button>
           ))}
         </div>

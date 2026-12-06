@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Compile Typed Python to a Windows Wheel | rustpy2wheel</title>
+    <meta name="description" content="Build the count_defects example into a Windows x64 Python wheel, install it with pip, and call the compiled function from Python." />
+    <link rel="icon" type="image/png" sizes="32x32" href="/assets/minidisc-32.png" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <header>
+      <div class="top">
+        <strong class="brand"><span class="wheel-mark" aria-hidden="true"></span> rustpy2wheel</strong>
+        <nav aria-label="Main navigation">
+          <a href="/">Home</a>
+          <a href="/#workspace">Workspace</a>
+        </nav>
+      </div>
+    </header>
+    <main class="wheel-tutorial">
+      <article class="guide-article">
+        <h1 class="guide-heading">Compile typed Python to a Windows wheel</h1>
+        <p>Build <code>count_defects</code> into a native Python extension. The builder compiles the typed Python function through Rust and PyO3, then packages it as a <code>.whl</code> you can import from Python.</p>
+        <p>To install the wheel, use standard 64-bit CPython 3.10 or newer on Windows x64 (with the GIL enabled). This example uses CPython 3.12 and PowerShell. You don’t need Rust on the Windows machine where you install it.</p>
+
+        <h2>1. Load the typed Python example</h2>
+        <p><a href="/#workspace">Open the wheel builder</a>, select <strong>Python → Wheel</strong>, and choose <strong>Function example</strong> from <strong>Load example</strong>. The function counts scores that meet or exceed the threshold.</p>
+        <figure class="source-preview">
+          <figcaption>inspection.py</figcaption>
+          <pre><code>def count_defects(scores: list[float], threshold: float) -&gt; int:
+    count: int = 0
+    for score in scores:
+        if score &gt;= threshold:
+            count += 1
+    return count</code></pre>
+        </figure>
+
+        <h2>2. Build and download the wheel</h2>
+        <p>Keep <strong>Module name</strong> as <code>inspection_native</code> and <strong>Wheel version</strong> as <code>0.1.0</code>. Click <strong>Build</strong>, then download <code>inspection_native-0.1.0-cp310-abi3-win_amd64.whl</code> when it’s ready.</p>
+
+        <h2>3. Install on Windows and call the function</h2>
+        <p>Open PowerShell in the folder containing the downloaded wheel. Create a virtual environment and install the local file with pip. The filename’s <code>cp310-abi3-win_amd64</code> tag identifies a Windows x64 wheel that supports standard CPython starting at 3.10.</p>
+        <figure class="source-preview">
+          <figcaption>PowerShell</figcaption>
+          <pre><code>py -3.12 -m venv .wheel-demo
+.\.wheel-demo\Scripts\python.exe -m pip install --no-index .\inspection_native-0.1.0-cp310-abi3-win_amd64.whl
+.\.wheel-demo\Scripts\python.exe -c "from inspection_native import count_defects; print(count_defects([0.1, 0.85, 0.9, 0.2, 0.95], 0.8))"</code></pre>
+        </figure>
+        <p>PowerShell prints <code>3</code>. The scores <code>0.85</code>, <code>0.9</code>, and <code>0.95</code> meet the threshold of <code>0.8</code>.</p>
+      </article>
+    </main>
+  </body>
+</html>
