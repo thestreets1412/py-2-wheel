@@ -1,8 +1,35 @@
-# ส่งต่องาน rustpy2wheel · 6 ธันวาคม 2026
+# ส่งต่องาน rustpy2wheel · 7 ธันวาคม 2026
 
-**งานถัดไป** รอข้อมูลดัชนีและคำค้นจาก Google นัดตรวจซ้ำหนึ่งครั้งวันที่ 3 มกราคม 2027 เวลา 10:00 น. ตามเวลาไทย ส่วนงาน Build ซอร์สที่เขียนเองยังรอ isolated worker ปัจจุบันทั้ง guest และสมาชิก Build ได้เฉพาะซอร์สตัวอย่าง [เปิด workspace](https://py-2-wheel-production.up.railway.app/#workspace) · [คู่มือ typed Python](https://py-2-wheel-production.up.railway.app/guides/typed-python-to-windows-wheel/)
+**งานถัดไป** ในเครื่องทำ Guest ดาวน์โหลดอย่างเดียว ตัวอย่างตรวจ CSV และทางเสนอกรณีใช้งานหรือขอเข้าเบตาผ่าน GitHub ครบแล้ว ส่วน Production ยังเป็นรุ่นที่ Guest และสมาชิก Build ได้เฉพาะซอร์สตัวอย่าง ผู้ใช้ให้พักการเปิด worker บน Production และให้ใช้ Trial/Free สำหรับงานช่วงนี้ การประเมิน Railway Sandbox แยกอยู่ใน Phase 4 ตามแผนใหม่ ส่วน Google Search Console นัดตรวจดัชนีและคำค้นซ้ำวันที่ 3 มกราคม 2027 เวลา 10:00 น. ตามเวลาไทย [เปิด workspace](https://py-2-wheel-production.up.railway.app/#workspace) · [คู่มือ typed Python](https://py-2-wheel-production.up.railway.app/guides/typed-python-to-windows-wheel/)
 
 ฐานแอปที่รันจริงคือ `fcea70c` บน `codex/rust-library-release` บริการคือ `py-2-wheel` ใน environment `production` ของ project `ideal-illumination` ส่วน `main` มี commit `781a330` ซึ่งเพิ่มลิงก์ไปยังเว็บและคู่มือใน README สำหรับผู้เข้าชม GitHub
+
+## รีวิวและแก้บัค Phase 1–3
+
+- บนฐาน `988d6a6` ทำซ้ำได้ว่า CSV ที่เปิดเครื่องหมายคำพูดค้างไว้ข้ามเรคอร์ดเคยออกด้วยรหัส 0 แก้ตัวตรวจและสร้าง wheel รุ่น `0.1.1` บน Windows ให้แจ้งข้อผิดพลาดและสคริปต์ออกด้วยรหัส 2 สำหรับ quote ผิดรูป รุ่นใหม่รองรับฟิลด์ที่มีคอมมา ขึ้นบรรทัดใหม่ และเครื่องหมายคำพูดซ้อนตามกติกา CSV [ซอร์ส](../examples/rust2wheel/csv_preflight.rs) · [เทสต์ wheel](../web/test_rust_build.py)
+- แก้หน้า Guest ให้แจ้งเมื่อ GitHub ส่งกลับ `?login=failed` และให้โหลดตัวอย่างพร้อมปุ่มลองตรวจบัญชีอีกครั้งเมื่อ Account API ล้มเหลว แก้คำสั่งตัวอย่างรวมยอดให้ทดลองแยกจากตัวตรวจหลักได้ และปรับคู่มือ Railway ให้ตรงกับสิทธิ์ Guest ปัจจุบัน [หน้า Guest](../web/src/main.tsx) · [เทสต์ Edge](../web/tests/workspace.spec.ts)
+- SHA-256 ของ `csv_preflight-0.1.1-cp310-abi3-win_amd64.whl` คือ `057da119be2fda6de519b3416a9d07533cd7c72fb3d1cfd88cece2be1b28a5b0` ไฟล์รุ่น 0.1.0 ด้านล่างเป็นข้อมูลประวัติของ Phase 2 ทดแทนในชุดแจกด้วยรุ่น 0.1.1 งานยังไม่ commit, push หรือ deploy
+- ผลรอบรีวิวผ่าน Python unit/API และเทสต์ wheel 101 กรณี (เว้นชุดคอมไพล์และ worker เดิม 6 กรณี), Edge 48 กรณี และตรวจ Flask โหมดเว็บสาธารณะในเครื่องบน CPython 3.10.20 ดาวน์โหลด wheel ทั้งสองตัว ติดตั้งออฟไลน์แล้วเรียกใช้ได้จริง ตรวจว่า Guest ส่ง Build ได้ 401 และไม่มีการส่งงานให้ worker
+
+## ชวนเข้าร่วม Community · Phase 3
+
+- ท้ายตัวอย่าง CSV มีปุ่มเสนอกฎและขอเข้าเบตา ไทยและอังกฤษ ทั้งสองปุ่มเปิดหน้าเขียน Issue บน GitHub โดยกรอกเพียงชื่อและคำถามตั้งต้น ผู้ใช้เลือกเองว่าจะส่งอะไร หน้าเว็บระบุว่า Issue เป็นสาธารณะและควรยกข้อมูลสมมติ คำขอเบตายังต้องให้เจ้าของอนุมัติ [หน้าชวนเข้าร่วม](../web/src/main.tsx) · [GitHub Issues](https://github.com/thestreets1412/py-2-wheel/issues)
+- หลังเผยแพร่ ใช้ log ของเว็บเดิมดูจำนวนคำขอ `GET /sample-wheels/<ชื่อไฟล์> 200` แยกตามตัวอย่าง และใช้ Issue ที่หัวข้อขึ้นต้นด้วย `[CSV rule]` หรือ `[Beta request]` ดูกรณีใช้งานจริง จำนวนคำขออาจรวมการดาวน์โหลดซ้ำและบอต จึงใช้วัดความสนใจเบื้องต้น และแอปไม่รู้ว่าผู้ใช้ติดตั้งหรือรันบนเครื่องแล้วหรือยัง [ตัวบันทึกคำขอเดิม](../web/server.py#L532)
+- งานอยู่ใน working tree บนฐาน `988d6a6` ยังไม่ได้ commit, push หรือ deploy รอบนี้ไม่ได้โพสต์ Issue เปลี่ยนสิทธิ์ Build หรือเพิ่มบริการ
+- Playwright บน Edge ผ่าน 2 กรณีที่ 390 และ 1280 พิกเซล ตรวจชื่อและคำถามของ Issue ทั้งสองภาษาและยืนยันว่าการคลิกใช้ GET โดยไม่มี POST ไปยัง GitHub หรือ Build API ทาง GitHub จริงตอบให้เข้าสู่ระบบสำหรับทั้งสองลิงก์ [เทสต์หน้า Guest](../web/tests/workspace.spec.ts)
+
+## ตัวอย่างตรวจ CSV ก่อนนำเข้าระบบ · Phase 2
+
+- ตัวอย่างหลักของ Guest คือ CSV Preflight ตรวจคอลัมน์บังคับที่ว่าง ค่าซ้ำในคอลัมน์ที่กำหนด และเรคอร์ดที่จำนวนคอลัมน์ต่างจากหัวตาราง รายการซ้ำอ้างกลับไปยังเรคอร์ดแรกที่พบ โดยนับหัวตารางเป็นเรคอร์ด 1 ไฟล์ทดลองแสดงปัญหา 4 จุด คำสั่งภาษาไทยและอังกฤษมีทั้งรันตัวอย่างและตั้งชื่อคอลัมน์เอง ตัวอย่างรวมยอด Phase 1 ยังดาวน์โหลดได้จากหน้าเดียวกัน [ซอร์ส Rust](../examples/rust2wheel/csv_preflight.rs) · [สคริปต์ Python](../examples/rust2wheel/check_csv.py) · [ไฟล์ทดลอง](../examples/rust2wheel/inventory_sample.csv)
+- ใช้ `build_rust` กับชุด `csv-v1` สร้าง `csv_preflight-0.1.0-cp310-abi3-win_amd64.whl` ในเครื่อง ขนาด 131,222 ไบต์ SHA-256 `93f23e5939d4db09664b524f9353dccd3784965631ee96a09087ce445f2f3b4b` Vite จัดซอร์ส สคริปต์ และ CSV ต้นฉบับเป็น static assets ทุกไฟล์ดาวน์โหลดได้โดยไม่สร้างงาน Build งานบนฐาน `988d6a6` ยังไม่ได้ commit, push หรือ deploy และไม่ได้เปลี่ยนแผน Railway
+- ผ่าน Flask/API 18 กรณี และ Playwright บน Edge เฉพาะส่วนที่แก้ 4 กรณี ตรวจการดาวน์โหลดไฟล์ทั้งสี่ที่ 390 และ 1280 พิกเซล รวมเนื้อไฟล์ที่ตรงกับต้นฉบับ ติดตั้ง wheel แบบออฟไลน์บน CPython 3.10.20 และ 3.14.6 พบปัญหาตามตัวอย่างทั้งสี่จุด ทดสอบเพิ่มกรณี UTF-8 BOM, CRLF, คอลัมน์ซ้ำ และชื่อคอลัมน์ที่ไม่มีจริงบน 3.14.6 [เทสต์ wheel](../web/test_rust_build.py)
+
+## Guest ดาวน์โหลดอย่างเดียว · Phase 1
+
+- เปลี่ยนหน้าเว็บสาธารณะสำหรับ Guest เป็นหน้าดาวน์โหลด wheel รวมยอดตามหมวดจาก CSV พร้อมคำสั่งติดตั้งและทดลองใช้ภาษาไทยและอังกฤษ ใช้ซอร์สตัวอย่างเดิม `csv_category_totals.rs` กับชุด `csv-v1` สร้างในเครื่องและบรรจุไฟล์ไว้ใน `web/public/sample-wheels/` ซึ่ง Vite คัดลอกเข้าอิมเมจผ่าน `web/dist` เมื่อปรับซอร์สตัวอย่างให้สร้าง wheel ด้วยเลขรุ่นใหม่และอัปเดตชื่อไฟล์ที่หน้าเว็บ [ซอร์ส Rust](../examples/rust2wheel/csv_category_totals.rs) · [หน้าดาวน์โหลด](../web/src/main.tsx)
+- บนเว็บสาธารณะ `POST /api/jobs` ตอบ `401 sign_in_required` สำหรับ Guest ก่อนจองสิทธิ์หรือเข้าคิว แม้ตั้ง worker แล้วหรือมี volume เดิม ส่วนผู้ที่ล็อกอินและ Guest ใน workspace ที่เปิดในเครื่องใช้เส้นทาง Build เดิม การดาวน์โหลดตัวอย่างไม่ต้องมีเซสชัน [Flask API](../web/server.py) · [เทสต์ API](../web/test_phase_c.py) · [เทสต์หน้าเว็บ](../web/tests/workspace.spec.ts)
+- งานอยู่ใน working tree บนฐาน `988d6a6` รวมไฟล์ wheel `csv_category_totals-0.1.0-cp310-abi3-win_amd64.whl` ขนาด 121,237 ไบต์ SHA-256 `b3d46b555938518f77e7fc54ec624bb31dbad32b049e9a2a3b1f9664c82ef664` ยังไม่ได้ commit, push หรือ deploy และยังไม่ได้เปิด Railway Sandbox
+- ผ่าน unit และ Flask API 100 กรณี และ Playwright บน Edge 46 กรณี รวมดาวน์โหลดซ้ำบนเดสก์ท็อปและมือถือโดยไม่ส่ง Build ครบทั้งสองภาษา ทดสอบดาวน์โหลดจาก Flask โหมดสาธารณะจำลองและติดตั้งออฟไลน์บน Windows x64 ด้วย CPython 3.10.20 และ 3.14.6 ได้ `{'Parts': 12}` ทั้งสองรุ่น
 
 ## ข้อกำหนดการใช้งาน Phase 1–3
 
@@ -35,12 +62,40 @@
 - รอบ SEO ตรวจหน้าแรก คู่มือ และ CSS บน Railway ได้ HTTP 200 และ API รายงาน `guestBuildAvailable=true` กับ `trialExamplesOnly=true` ตั้ง Website ของ GitHub แล้ว และใช้ Edge แบบไม่ล็อกอินทดสอบว่าลิงก์ทั้งสองใน README ไปถึงเมนูเลือกตัวอย่างบน production ได้ รอบนี้ยังไม่ได้ส่ง Build บน production ทดสอบ Data API ของ Supabase จริงซ้ำ หรือทดสอบด้วยเซสชัน GitHub ของผู้ใช้
 - รอบเผยแพร่ก่อนหน้า `6b12cb2` ตรวจว่า guest history ตอบ 401, GitHub sign-in ส่งต่อไป Supabase ด้วย 302 และบน Edge ที่ 1002 พิกเซล เลือก CSV แล้วได้ `csv-v1` ผลที่ผู้ใช้ยืนยันบน Railway รุ่นก่อนคือ Build และดาวน์โหลดได้
 
+## เปิด Build ซอร์สที่เขียนเอง · Phase 1
+
+- วันที่ 7 ธันวาคม 2026 ตรวจ `/api/target` บน Railway พบ `trialExamplesOnly: true` โค้ดจำกัดทั้ง Guest และสมาชิกไว้ที่ซอร์สตัวอย่างเมื่อยังไม่มี `PY2WHEEL_SANDBOX_IMAGE` คำขอซอร์สอื่นจึงหยุดก่อนเข้าคิว [API บน Railway](https://py-2-wheel-production.up.railway.app/api/target) · [จุดตรวจซอร์ส](../web/server.py)
+- เทสต์ใหม่อยู่ใน working tree บนฐาน `988d6a6` รันผ่าน Flask ในเครื่องกับ Docker Linux amd64 ใช้ image `rustpy2wheel-phase5:local` ID `sha256:b34cad7f2f24921717384dcd5630f3cf742e923c2a1e7b6f1c0d8aa02334a5da` และ cache เดิม ตรวจ container แล้วใช้ `network=none` พร้อม root filesystem และ cache แบบอ่านอย่างเดียว [โค้ด worker](../src/py2wheel/build/sandbox.py)
+- งานแรกที่คืนค่าผิดชนิดรายงาน `mismatched types` ที่บรรทัด 3 คอลัมน์ 5 และดาวน์โหลด wheel ได้ HTTP 404 คิวเดิมรับซอร์ส Rust ใหม่ด้วย Core ต่อจนได้ `worker_multiply-0.1.0-cp310-abi3-win_amd64.whl` เนื้อไฟล์ตรงกับ SHA-256 ที่ API รายงาน ติดตั้งแบบออฟไลน์ใน virtual environment ใหม่บน CPython 3.14.6 Windows x64 แล้ว `multiply(6, 7)` ได้ `42` [เทสต์](../web/test_rust_build.py)
+- ผลตรวจวันเดียวกัน worker integration ผ่าน 1 กรณี และชุด unit ร่วมกับ `web/test_phase_c.py` ผ่าน 96 กรณี รันทดสอบ worker ซ้ำได้โดยตั้ง `PY2WHEEL_SANDBOX_IMAGE` ให้ตรงกับ image ที่เตรียม cache แล้วใช้ `python -m pytest -q -s web/test_rust_build.py -k isolated_worker` รอบนี้ยังไม่ได้เปลี่ยนค่า Railway หรือทดสอบ remote worker
+
+## เตรียม worker สำหรับ Production · Phase 2
+
+- ผู้ใช้เลือกทดสอบในเครื่องก่อน ไม่ได้สร้าง VPS เปลี่ยนการตั้งค่า Railway หรือเปิดพอร์ต Docker สาธารณะ สร้าง image `py2wheel-worker:phase2` จาก Dockerfile บนฐาน `988d6a6` ตรวจ image ID จาก engine ทดสอบได้ `sha256:65e1e811c79b5b65cf662a7a0d050ef79c435f2efa6acd7f7ad1dc18df8fefa6`
+- โหลด image เข้า Docker Engine 29.2.1 บน Linux amd64 แยกสำหรับการทดสอบ เชื่อมผ่าน TCP ที่ bind เฉพาะ loopback ด้วย `DOCKER_TLS_VERIFY=1` และ client certificate ตรวจว่า engine ปฏิเสธคำขอที่ไม่มีใบรับรองฝั่ง client จากนั้นเตรียม Cargo registry และ Windows SDK จาก volume ว่างด้วยขั้นตอนในคู่มือ ตรวจ container ที่คอมไพล์แล้วมี `network=none` และ mount cache แบบอ่านอย่างเดียว
+- รัน `web/test_rust_build.py` ผ่านการเชื่อมต่อนี้ **6 กรณีใน 199.65 วินาที** Core, Rayon, NumPy และ CSV สร้าง wheel ดาวน์โหลด ติดตั้งออฟไลน์ และ `import` เรียกใช้ได้บน Windows x64 รวมตรวจตำแหน่งข้อผิดพลาดและ Build ซอร์ส `multiply` ต่อหลังงานเสีย ผลิตภัณฑ์ทดสอบใช้ CPython 3.14.6 กับ NumPy wheel `2.5.5` เก็บ image ไว้ใน Docker Desktop และปิด engine ทดสอบชั่วคราวแล้ว
+- ขั้นต่อไปคือ seed บนเครื่องจริงและตรวจการเชื่อมต่อจากเว็บทดสอบ Railway ผ่าน SSH tunnel กับ mutual TLS ตามคู่มือ ก่อนเปลี่ยนตัวแปรใน Production [การเตรียมและตรวจ worker](../examples/cross_windows/README.md#ตรวจ-worker-ก่อนเปิดบน-railway)
+
+## ทดสอบตั้งแต่หน้าเว็บถึง import · Phase 3
+
+- ทดสอบในเครื่องบนฐาน `988d6a6` ด้วย Edge, Flask โหมดเว็บสาธารณะผ่าน HTTPS แบบ loopback และ Docker Engine แยกที่เชื่อมผ่าน mutual TLS ใช้ worker image ที่ตรวจไว้ใน Phase 2 และ volume ทดสอบที่ seed ใหม่ `/api/target` ตอบ `guestBuildAvailable: true` และ `trialExamplesOnly: false`
+- Guest เขียน Rust ใหม่ด้วย Core กด Build ดาวน์โหลด `phase3_guest-0.1.0-cp310-abi3-win_amd64.whl` และถูกปฏิเสธ Build ครั้งที่สองด้วย 429 สมาชิกเขียน Rust ใหม่ด้วย Rayon ดาวน์โหลด `phase3_member-2.4.1-cp310-abi3-win_amd64.whl` และเปิด History จากเซสชันใหม่ได้ครบทั้งซอร์ส ภาษา ชุดไลบรารี ชื่อโมดูล ชื่อโมเดล และเวอร์ชัน ติดตั้งทั้งสอง wheel แบบออฟไลน์ใน virtual environment ใหม่บน Windows แล้ว `multiply(6, 7)` ได้ `42` และ `weighted([2, 3, 4], 4)` ได้ `36`
+- เมื่อชี้ `DOCKER_HOST` ไปยังพอร์ตที่ไม่มี worker งานขึ้น `failed` พร้อม `worker_unavailable` และดาวน์โหลดตอบ 404 หน้าเว็บแจ้งให้ลองใหม่เมื่อเครื่องกลับมาออนไลน์และยังเก็บร่างไว้ ระบบปฏิเสธ Build สมาชิกครั้งถัดไปเมื่อครบ 5 งานในโควตาจำลอง การเข้าสู่ระบบ GitHub, Supabase Data API และโควตาสมาชิกใช้ข้อมูลทดสอบ ส่วนคิว Build, Docker, wheel และการติดตั้งเป็นของจริง
+- แก้ลิงก์ดาวน์โหลดให้ระบุชื่อไฟล์ wheel และแยกข้อผิดพลาดก่อน Docker เริ่ม worker ออกจากข้อผิดพลาดในซอร์ส โดยคงตำแหน่ง diagnostic ของ Rust ไว้ รอบสุดท้ายผ่าน Playwright 44 กรณี, unit/API 97 กรณี และ Rust diagnostics ผ่าน Docker 1 กรณี งานอยู่ใน working tree และยังไม่ได้ deploy หรือตั้งค่า worker บน Railway [โค้ด worker](../src/py2wheel/build/sandbox.py) · [เทสต์ UI](../web/tests/workspace.spec.ts) · [เทสต์ API](../web/test_phase_c.py)
+
+## เปิด worker บน Railway · Phase 4 พักไว้
+
+- ผู้ใช้เลือกใช้เครื่อง Linux ที่มีอยู่และขอพักการเปิด Production รอบนี้ยังไม่ได้รับ SSH alias ของเครื่อง worker และไม่มีการเช่าเครื่อง เปลี่ยนตัวแปร Railway หรือ deploy โค้ด
+- ตรวจ Production ผ่าน Railway CLI พบ service `py-2-wheel` เพียงตัวเดียว สถานะ `SUCCESS` จาก deployment `8ba61b52-5261-4460-a4bd-04a7e81dbbfd` มี volume สำหรับ Guest ส่วนตัวแปร `PY2WHEEL_SANDBOX_IMAGE` และ `DOCKER_HOST` ยังไม่มีค่า `/api/target` ตอบ `guestBuildAvailable: true` กับ `trialExamplesOnly: true` [API บน Railway](https://py-2-wheel-production.up.railway.app/api/target)
+- สร้าง release candidate Linux amd64 ใน Docker Desktop จาก working tree บนฐาน `988d6a6` ชื่อ `py2wheel-worker:phase4-candidate` ID `sha256:da317df912bf944514b641e60e0f992898292d46bafe02efbf900e166063cce0` ทดสอบ startup ในโหมดเว็บสาธารณะจำลองผ่าน loopback ได้ HTTP 200 สำหรับหน้าแรก คู่มือ `robots.txt`, `sitemap.xml` และร่างข้อกำหนดทั้งสองภาษา API แสดงโหมดตัวอย่างตามที่คาดก่อนเชื่อม worker
+- ใช้ image เดียวกันรันเทสต์ worker ในเครื่องผ่าน 1 กรณีใน 64.49 วินาที ยืนยันว่าเมื่อเจอ Rust compile error คิวรับงานถัดไปได้ และ wheel ของซอร์สใหม่ติดตั้งแบบออฟไลน์บน Windows แล้ว `multiply(6, 7)` ได้ `42`
+
 ## เริ่มงานต่อ
 
 1. ตรวจสถานะหน้าแรกกับหน้าคู่มือด้วย URL Inspection และดู impressions, clicks และคำค้นแยกตามหน้า โดยใช้ช่วง 28 วันในรายงาน Performance
-2. เตรียม Docker engine ส่วนตัวและ cache ของ Cargo กับ Windows SDK สำหรับชุด PyO3, Rayon, NumPy และ CSV ตามคู่มือ แล้วตั้ง `PY2WHEEL_SANDBOX_IMAGE` และการเชื่อมต่อ engine ให้เว็บ [วิธีเตรียม worker](../examples/cross_windows/README.md) · [โค้ด runner](../src/py2wheel/build/sandbox.py)
-3. หลังเปิด worker ตรวจ `/api/target` ว่า `guestBuildAvailable=true` และ `trialExamplesOnly=false` แล้วลอง Build ซอร์สที่แก้เอง ดาวน์โหลด wheel ตรวจเวอร์ชัน และติดตั้งบน Windows เพื่อเรียกฟังก์ชันจริง
-4. ตรวจ guest ด้วยสิทธิ์ทดลองสำหรับทดสอบโดยเฉพาะ ยืนยันว่าการส่งงานใหม่ครั้งที่สองถูกปฏิเสธ จากนั้นใช้บัญชี GitHub ทดสอบเปิด History ข้ามเซสชันและ Build ซ้ำด้วยชื่อโมเดล ชุดไลบรารี และเวอร์ชันเดิม บัญชีทั่วไปได้ 5 งานต่อวันตามเวลาไทย เจ้าของใช้ได้ไม่จำกัด
+2. หลังเผยแพร่ Phase 1–3 ให้ดูคำขอดาวน์โหลดใน log และข้อเสนอจาก GitHub Issues เพื่อเลือกว่าเมื่อไหร่ควรเพิ่มตัวอย่างเทียบไฟล์หรือหาช่วงข้อมูลขาด
+3. เมื่อได้รับอนุญาตให้เผยแพร่ ตรวจว่า Guest ดาวน์โหลด wheel บน Railway ได้ และ `/api/target` ตอบ `guestBuildAvailable=false` โดยไม่เปลี่ยนแผนหรือเปิด worker
+4. เมื่อถึง Phase 4 ประเมิน Railway Sandbox บนแผนฟรีพร้อมโควตารวมสำหรับผู้ใช้ที่อนุมัติ ทดสอบ Build ดาวน์โหลด และ `import` จากบัญชี GitHub จริงหลังได้รับอนุญาต
 
 ## หลักฐานในเครื่องก่อนเผยแพร่
 

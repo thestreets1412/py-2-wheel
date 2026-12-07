@@ -16,6 +16,9 @@ import rustClassSource from "../../examples/rust2wheel/inspector.rs?raw";
 import rayonSource from "../../examples/rust2wheel/rayon_count_lines.rs?raw";
 import numpySource from "../../examples/rust2wheel/numpy_array_sum.rs?raw";
 import csvSource from "../../examples/rust2wheel/csv_category_totals.rs?raw";
+
+const repositoryUrl = "https://github.com/thestreets1412/py-2-wheel";
+
 const example = `def count_defects(scores: list[float], threshold: float) -> int:
     count: int = 0
     for score in scores:
@@ -75,6 +78,7 @@ type Job = {
   status: "queued" | "checking" | "building" | "ready" | "failed";
   filename?: string;
   error?: string;
+  errorCode?: "worker_unavailable";
   line?: number;
   column?: number;
   expires?: number;
@@ -179,8 +183,11 @@ function Guide({ mode, language }: { mode: Mode; language: Language }) {
 
 type TermsStatus = { version: string; acceptedAt: number | null; required?: boolean };
 
-function App({ account = { user: null, providers: [] } }: { account?: Account }) {
+function App({ account = { user: null, providers: [] }, accountUnavailable = false }: {
+  account?: Account; accountUnavailable?: boolean;
+}) {
   const guidePage = new URLSearchParams(location.search).get("page") === "guide";
+  const downloadOnly = accountUnavailable || (account.guestDownloadOnly && !account.user);
   const [language, setLanguage] = useState(preferredLanguage);
   const [terms, setTerms] = useState<TermsStatus | null>();
   const [termsRefresh, setTermsRefresh] = useState(0);
@@ -192,7 +199,7 @@ function App({ account = { user: null, providers: [] } }: { account?: Account })
     setTermsRefresh(current => current + 1);
   }
   useEffect(() => {
-    if (guidePage) return;
+    if (guidePage || downloadOnly) return;
     const controller = new AbortController();
     fetch("/api/terms/acceptance", { signal: controller.signal, headers: mutationHeaders() })
       .then(async response => {
@@ -203,7 +210,7 @@ function App({ account = { user: null, providers: [] } }: { account?: Account })
       })
       .catch(() => { if (!controller.signal.aborted) setTerms(null); });
     return () => controller.abort();
-  }, [guidePage, termsRefresh]);
+  }, [guidePage, downloadOnly, termsRefresh]);
   async function confirmTerms() {
     if (!terms || terms.required === false || terms.acceptedAt !== null || confirmingTerms) return;
     setConfirmingTerms(true);
@@ -329,14 +336,21 @@ function App({ account = { user: null, providers: [] } }: { account?: Account })
         {guidePage ? <h1 className="guide-heading">{text.guideTitle}</h1> : <section className="intro">
           <div className="intro-copy">
             <h1>{text.introTitle} <em>Windows x64</em></h1>
-            <p>{text.tagline}</p>
+            <p>{downloadOnly
+              ? (language === "th" ? "ดาวน์โหลด wheel ตัวอย่างแล้วลองใช้กับ Python บนเครื่องของคุณ" : "Download a sample wheel and run it with Python on your own machine.")
+              : text.tagline}</p>
             <a className="primary intro-action" href="#build-example" onClick={() => {
               document.getElementById("build-example")?.focus({ preventScroll: true });
-            }}>{text.tryExample}</a>
+            }}>{downloadOnly ? (language === "th" ? "ดูตัวอย่างดาวน์โหลด" : "Get a sample wheel") : text.tryExample}</a>
             <a className="intro-guide" href="/guides/typed-python-to-windows-wheel/">{text.typedPythonTutorial}</a>
           </div>
           <div className="disc-art" aria-hidden="true" />
         </section>}
+        {accountUnavailable && <div role="alert">
+          <p>{language === "th" ? "ตรวจสอบบัญชีไม่สำเร็จ คุณยังดาวน์โหลดตัวอย่างได้" : "Unable to check your account. You can still download the samples."}</p>
+          <button onClick={() => location.reload()}>{language === "th" ? "ลองใหม่" : "Retry"}</button>
+        </div>}
+        {downloadOnly ? <SampleWheel language={language} githubSignIn={account.providers.includes("github")} /> : <>
         <div id="workspace" className="mode-bar" role="group" aria-label={text.modeLabel}>
           {(["python", "rust"] as const).map(value => (
             <button key={value} disabled={sending} aria-pressed={mode === value} onClick={() => selectMode(value)}>
@@ -354,6 +368,7 @@ function App({ account = { user: null, providers: [] } }: { account?: Account })
               focusReopenedDraft.current = true;
               selectMode(value);
             }} />}
+        </>}
       </main>
       <footer className="site-footer" lang="en">
         <div className="footer-credit">
@@ -364,12 +379,128 @@ function App({ account = { user: null, providers: [] } }: { account?: Account })
         <div className="footer-links">
           <a href="/terms/">Terms of Use</a>
           <a href="/terms/th/" lang="th">ข้อกำหนดการใช้งาน</a>
-          <a className="repository-link" href="https://github.com/thestreets1412/py-2-wheel">
+          <a className="repository-link" href={repositoryUrl}>
             GitHub repository <span aria-hidden="true">↗</span>
           </a>
         </div>
       </footer>
   </>);
+}
+
+function SampleWheel({ language, githubSignIn }: { language: Language; githubSignIn: boolean }) {
+  const th = language === "th";
+  const filename = "csv_preflight-0.1.1-cp310-abi3-win_amd64.whl";
+  const inventory = new URL("../../examples/rust2wheel/inventory_sample.csv?no-inline", import.meta.url).href;
+  const script = new URL("../../examples/rust2wheel/check_csv.py?no-inline", import.meta.url).href;
+  const source = new URL("../../examples/rust2wheel/csv_preflight.rs?no-inline", import.meta.url).href;
+  const totals = "csv_category_totals-0.1.0-cp310-abi3-win_amd64.whl";
+  return (
+    <section id="workspace" className="workspace-panel sample-wheel" aria-labelledby="sample-wheel-title">
+      <h2 id="sample-wheel-title">{th ? "ตรวจ CSV ก่อนนำเข้าระบบ" : "Check a CSV before importing it"}</h2>
+      <p>{th
+        ? "หา SKU ซ้ำ ชื่อสินค้าที่ขาด และแถวที่มีจำนวนคอลัมน์ผิด ก่อนนำไฟล์เข้าระบบสต๊อก ตรวจบนเครื่องของคุณได้โดยไม่ต้องอัปโหลดข้อมูล"
+        : "Find duplicate SKUs, missing product names, and rows with the wrong number of columns before importing inventory. Your CSV stays on your computer."}</p>
+      <p>{th ? "สำหรับ Windows x64 และ CPython 3.10 ขึ้นไป (รุ่นมาตรฐานที่เปิด GIL)" : "For Windows x64 and standard CPython 3.10 or newer (with the GIL enabled)."}</p>
+      <a id="build-example" className="primary intro-action" href={"/sample-wheels/" + filename} download={filename}>
+        {th ? "ดาวน์โหลด wheel ตัวอย่าง" : "Download sample wheel"}
+      </a>
+      <h3>{th ? "ติดตั้งและลองใช้บน Windows" : "Install and try it on Windows"}</h3>
+      <p>{th ? "เก็บ wheel กับไฟล์สองรายการแรกด้านล่างไว้ในโฟลเดอร์เดียวกัน แล้วเปิด PowerShell ที่โฟลเดอร์นั้น" : "Save the wheel and the first two files below in the same folder, then open PowerShell there."}</p>
+      <ul>
+        <li><a href={inventory} download="inventory_sample.csv">{th ? "ไฟล์สต๊อกทดลอง" : "Sample inventory CSV"}</a></li>
+        <li><a href={script} download="check_csv.py">{th ? "สคริปต์ Python สำหรับตรวจ CSV" : "Python CSV checker script"}</a></li>
+        <li><a href={source} download="csv_preflight.rs">{th ? "ซอร์ส Rust ของ wheel" : "Rust source for the wheel"}</a></li>
+      </ul>
+      <CopyCommand language={language} label={th ? "คัดลอกคำสั่งติดตั้งและลองใช้" : "Copy install and example commands"}
+        command={["python -m venv .csv-demo",
+          ".\\.csv-demo\\Scripts\\python.exe -m pip install --no-index --no-deps .\\" + filename,
+          ".\\.csv-demo\\Scripts\\python.exe .\\check_csv.py .\\inventory_sample.csv",
+        ].join("\n")} />
+      <p>{th
+        ? "ไฟล์ทดลองมี 4 จุดให้แก้ สคริปต์จะแสดงเลขเรคอร์ดโดยนับหัวตารางเป็นเรคอร์ด 1"
+        : "The sample reports four issues. Record numbers count the header as record 1."}</p>
+      <pre><code>{[
+        "Record 3: sku needs a value",
+        "Record 4: sku duplicates record 2",
+        "Record 5: name needs a value",
+        "Record 6: column count differs from the header",
+        "4 issue(s) found.",
+      ].join("\n")}</code></pre>
+      <h3>{th ? "ลองกับไฟล์ของคุณ" : "Use it on your own file"}</h3>
+      <p>{th
+        ? "ใช้ CSV คั่นด้วยจุลภาคที่บันทึกเป็น UTF-8 ตัวอย่างนี้กำหนดให้ order_id และ customer_name ต้องมีค่า และ order_id ต้องไม่ซ้ำ ระบุชื่อคอลัมน์ให้ตรงกับหัวตาราง"
+        : "Use a comma-delimited UTF-8 CSV. This example requires order_id and customer_name, and checks that order_id is unique. Match the column names in your header."}</p>
+      <CopyCommand language={language} label={th ? "คัดลอกคำสั่งตรวจไฟล์ของคุณ" : "Copy command for your own CSV"}
+        command={".\\.csv-demo\\Scripts\\python.exe .\\check_csv.py .\\orders.csv --required order_id --required customer_name --unique order_id"} />
+      <details>
+        <summary>{th ? "อีกตัวอย่าง · รวมยอดตามหมวดจาก CSV" : "Another sample · Total amounts by category from a CSV"}</summary>
+        <p><a href={"/sample-wheels/" + totals} download={totals}>{th ? "ดาวน์โหลด wheel รวมยอด" : "Download the category totals wheel"}</a></p>
+        <CopyCommand language={language} label={th ? "คัดลอกคำสั่งลองรวมยอด" : "Copy category totals commands"}
+          command={["python -m venv .csv-demo",
+            ".\\.csv-demo\\Scripts\\python.exe -m pip install --no-index --no-deps .\\" + totals,
+            ".\\.csv-demo\\Scripts\\python.exe -c \"from csv_category_totals import totals_by_category; print(totals_by_category('category,amount\\nParts,5\\nParts,7\\n'))\"",
+          ].join("\n")} />
+        <p>{th ? "ผลที่ควรได้" : "Expected output"} <code>{"{'Parts': 12}"}</code></p>
+      </details>
+      <SampleCommunity language={language} />
+      {githubSignIn && new URLSearchParams(location.search).get("login") === "failed" &&
+        <p role="alert">{th ? "เข้าสู่ระบบด้วย GitHub ไม่สำเร็จ กรุณาลองอีกครั้ง" : "Could not sign in with GitHub. Please try again."}</p>}
+      {githubSignIn && <p><a className="history-sign-in-action" href="/auth/github">
+        {th ? "เข้าสู่ระบบด้วย GitHub เพื่อเปิดพื้นที่ Build" : "Sign in with GitHub to open the build workspace"}
+      </a></p>}
+    </section>
+  );
+}
+
+function SampleCommunity({ language }: { language: Language }) {
+  const th = language === "th";
+  const issueUrl = (title: string, body: string[]) =>
+    repositoryUrl + "/issues/new?" + new URLSearchParams({ title, body: body.join("\n\n") });
+  const ruleUrl = issueUrl(
+    th ? "[CSV rule] กฎที่อยากเพิ่ม" : "[CSV rule] Describe the rule",
+    th ? [
+      "ตัวอย่างที่ลอง: CSV Preflight",
+      "### คุณกำลังเตรียม CSV เพื่อนำเข้าอะไร?",
+      "### อยากตรวจคอลัมน์ไหน และควรแจ้งเมื่อเจออะไร?",
+      "### ตัวอย่างข้อมูลสมมติ (ถ้ามี)",
+    ] : [
+      "Sample tried: CSV Preflight",
+      "### What are you preparing this CSV for?",
+      "### Which columns should be checked, and what should the checker report?",
+      "### Made-up example (optional)",
+    ],
+  );
+  const betaUrl = issueUrl(
+    th ? "[Beta request] เครื่องมือที่อยาก Build" : "[Beta request] What I'd like to build",
+    th ? [
+      "มาจากตัวอย่าง: CSV Preflight",
+      "### อยาก Build wheel เพื่อใช้กับงานอะไร?",
+      "### ต้องการปรับตัวอย่างหรือเพิ่มความสามารถอะไร?",
+    ] : [
+      "From the CSV Preflight sample",
+      "### What task would you build a wheel for?",
+      "### What would you change in the sample or add to the tool?",
+    ],
+  );
+  return (
+    <section className="sample-community" aria-labelledby="sample-community-title">
+      <h3 id="sample-community-title">{th ? "อยากให้ตัวตรวจ CSV จับอะไรเพิ่ม?" : "What else should the CSV checker catch?"}</h3>
+      <p>{th
+        ? "เสนอกฎ เช่น ให้ตรวจเลขใบสั่งซื้อกับรหัสสินค้าร่วมกัน หรือขอเข้าเบตาถ้าคุณอยาก Build wheel สำหรับงานของตัวเอง"
+        : "Suggest a rule, such as checking order numbers and product codes together, or request beta access to build a wheel for your own workflow."}</p>
+      <div className="sample-community-actions">
+        <a href={ruleUrl} rel="noreferrer" aria-describedby="community-note">
+          {th ? "เสนอกฎใหม่บน GitHub" : "Suggest a rule on GitHub"}
+        </a>
+        <a href={betaUrl} rel="noreferrer" aria-describedby="community-note">
+          {th ? "ขอเข้าเบตาบน GitHub" : "Request beta access on GitHub"}
+        </a>
+      </div>
+      <p id="community-note">{th
+        ? "Issue บน GitHub เป็นสาธารณะ ใช้ข้อมูลสมมติแทนไฟล์จริง สิทธิ์ Build โค้ดของตัวเองในเบตาต้องรออนุมัติ"
+        : "GitHub issues are public. Use made-up data in your post. Custom Build access requires beta approval."}</p>
+    </section>
+  );
 }
 
 function Workspace({ account, mode, language, sending, setSending, terms, confirmTerms, confirmingTerms, termsError, refreshTerms, editor, editorHeight, setEditorHeight, openInMode }: {
@@ -440,6 +571,7 @@ function Workspace({ account, mode, language, sending, setSending, terms, confir
   const [job, setJob] = useState<Job | null>(null);
   const resultModule = job?.module ?? draft.name;
   const error = job?.error ?? "";
+  const workerUnavailable = job?.errorCode === "worker_unavailable";
   const missingLibrary = rust && [
     [RAYON_LIBRARY_SET, "rayon", base.rust.rayonRequired],
     [NUMPY_LIBRARY_SET, "numpy", base.rust.numpyRequired],
@@ -977,7 +1109,12 @@ function Workspace({ account, mode, language, sending, setSending, terms, confir
                   </div>
                 )}
                 {job.status === "failed" && (
-                  <>
+                  workerUnavailable ? <>
+                    <p className="error-summary">{text.notices.runnerUnavailable}</p>
+                    <p>{th
+                      ? "ร่างยังอยู่ในตัวแก้ไข ลอง Build อีกครั้งเมื่อเครื่องกลับมาออนไลน์"
+                      : "Your draft is still in the editor. Try again when the runner is back online."}</p>
+                  </> : <>
                     {missingLibrary ? <p>{missingLibrary}</p> : error && <p lang="en" className="error-summary">{error.trim().split(/\r?\n/, 1)[0]}</p>}
                     <p>{th ? "ร่างยังอยู่ในตัวแก้ไข ตรวจสาเหตุแล้วกลับไปแก้ก่อนลอง Build อีกครั้ง" : "Your draft is still in the editor. Review the cause, then edit the source before trying again."}</p>
                     <button onClick={() => job.line ? locate(job.line, job.column || 1) : editor.current?.focus()}>
@@ -1003,7 +1140,7 @@ function Workspace({ account, mode, language, sending, setSending, terms, confir
                       <h3>{th ? "ดาวน์โหลด wheel" : "Download the wheel"}</h3>
                       <a
                         className="download"
-                        download
+                        download={job.filename}
                         href={"/api/jobs/" + job.id + "/wheel"}
                       >
                         ↓ {job.filename}
@@ -1112,11 +1249,5 @@ if (new URLSearchParams(location.search).get("page") === "guide") {
       setDraftScope(account.draftScope, account.sessionScope);
       root.render(<App account={account} />);
     })
-    .catch(() => {
-      const th = navigator.language.toLowerCase().startsWith("th");
-      root.render(<main>
-        <p role="alert">{th ? "ตรวจสอบบัญชีไม่สำเร็จ" : "Unable to check your account."}</p>
-        <button onClick={() => location.reload()}>{th ? "ลองใหม่" : "Retry"}</button>
-      </main>);
-    });
+    .catch(() => root.render(<App accountUnavailable />));
 }

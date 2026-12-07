@@ -68,13 +68,101 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 740 
     await expect(examples.locator("option:not(:disabled)").first()).toBeAttached();
   });
 
-  test(`the hosted Rust build shows its scope and preserves edits at ${viewport.width}px`, async ({ page }) => {
+  test(`a public guest downloads a sample at ${viewport.width}px without submitting a build`, async ({ page }) => {
+    const th = viewport.width < 500;
+    const submitted: string[] = [];
+    page.on("request", request => {
+      if (request.method() === "POST" && new URL(request.url()).pathname === "/api/jobs") submitted.push(request.url());
+    });
+    await page.setViewportSize(viewport);
+    await page.route("**/api/account", route => route.fulfill({
+      json: { user: null, providers: ["github"], guestDownloadOnly: true },
+    }));
+    await page.goto("/");
+    if (th) await page.locator(".language").selectOption("th");
+    await page.getByRole("link", { name: th ? "ดูตัวอย่างดาวน์โหลด" : "Get a sample wheel" }).click();
+    const link = page.getByRole("link", { name: th ? "ดาวน์โหลด wheel ตัวอย่าง" : "Download sample wheel" });
+    await expect(link).toBeFocused();
+    await expect(link).toBeInViewport();
+    await expect(page.locator("button[form=build-settings]")).toHaveCount(0);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const [download] = await Promise.all([page.waitForEvent("download"), link.click()]);
+      expect(download.suggestedFilename()).toBe("csv_preflight-0.1.1-cp310-abi3-win_amd64.whl");
+      expect(await download.failure()).toBeNull();
+    }
+    const files = [
+      ["inventory_sample.csv", th ? "ไฟล์สต๊อกทดลอง" : "Sample inventory CSV"],
+      ["check_csv.py", th ? "สคริปต์ Python สำหรับตรวจ CSV" : "Python CSV checker script"],
+      ["csv_preflight.rs", th ? "ซอร์ส Rust ของ wheel" : "Rust source for the wheel"],
+    ];
+    for (const [filename, name] of files) {
+      const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name }).click()]);
+      expect(download.suggestedFilename()).toBe(filename);
+      expect(readFileSync(await download.path())).toEqual(readFileSync(new URL("../../examples/rust2wheel/" + filename, import.meta.url)));
+    }
+    await page.getByText(th ? "อีกตัวอย่าง · รวมยอดตามหมวดจาก CSV" : "Another sample · Total amounts by category from a CSV").click();
+    await expect(page.getByRole("link", { name: th ? "ดาวน์โหลด wheel รวมยอด" : "Download the category totals wheel" }))
+      .toHaveAttribute("href", /csv_category_totals-0\.1\.0.*\.whl$/);
+    await expect(page.locator(".sample-wheel details .copy-command pre")).toContainText("python -m venv .csv-demo");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+
+    const community = page.getByRole("region", {
+      name: th ? "อยากให้ตัวตรวจ CSV จับอะไรเพิ่ม?" : "What else should the CSV checker catch?",
+    });
+    const rule = community.getByRole("link", { name: th ? "เสนอกฎใหม่บน GitHub" : "Suggest a rule on GitHub" });
+    const beta = community.getByRole("link", { name: th ? "ขอเข้าเบตาบน GitHub" : "Request beta access on GitHub" });
+    for (const [action, prefix, prompt] of [
+      [rule, "[CSV rule]", th ? "อยากตรวจคอลัมน์ไหน" : "Which columns should be checked"],
+      [beta, "[Beta request]", th ? "อยาก Build wheel เพื่อใช้กับงานอะไร" : "What task would you build a wheel for"],
+    ] as const) {
+      const url = new URL((await action.getAttribute("href"))!);
+      expect(url.origin + url.pathname).toBe("https://github.com/thestreets1412/py-2-wheel/issues/new");
+      expect(url.searchParams.get("title")).toContain(prefix);
+      expect(url.searchParams.get("body")).toContain("CSV Preflight");
+      expect(url.searchParams.get("body")).toContain(prompt);
+      await expect(action).toHaveAccessibleDescription(th ? /สาธารณะ.*ต้องรออนุมัติ/ : /public.*requires beta approval/);
+    }
+    const destination = (await (th ? beta : rule).getAttribute("href"))!;
+    await page.route(url => url.href === destination, route => route.fulfill({ contentType: "text/html", body: "GitHub issue draft" }));
+    const [opened] = await Promise.all([page.waitForRequest(destination), (th ? beta : rule).click()]);
+    expect(opened.method()).toBe("GET");
+    expect(opened.postData()).toBeNull();
+    expect(submitted).toEqual([]);
+  });
+
+  test(`public samples remain usable after an account or sign-in failure at ${viewport.width}px`, async ({ page }) => {
     const th = viewport.width < 500;
     await page.setViewportSize(viewport);
+    await page.addInitScript(lang => localStorage.setItem("py2wheel-language", lang), th ? "th" : "en");
+    await page.route("**/api/account", route => route.fulfill({
+      json: { user: null, providers: ["github"], guestDownloadOnly: true },
+    }));
+    await page.goto("/?login=failed");
+    await expect(page.getByRole("alert")).toContainText(th ? "เข้าสู่ระบบ" : "sign in", { ignoreCase: true });
+    await expect(page.locator('a[href="/auth/github"]')).toBeVisible();
+    await page.route("**/api/account", route => route.fulfill({ status: 503 }));
+    await page.goto("/");
+    await expect(page.getByRole("alert")).toBeVisible();
+    await expect(page.locator('a[download$=".whl"]').first()).toBeVisible();
+    await expect(page.locator("button[form=build-settings]")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: th ? "ลองใหม่" : "Retry" })).toBeVisible();
+    await page.route("**/api/account", route => route.fulfill({ json: {
+      user: "Member", providers: ["github"], guestDownloadOnly: true,
+    } }));
+    await page.getByRole("button", { name: th ? "ลองใหม่" : "Retry" }).click();
+    await expect(page.locator("button[form=build-settings]")).toBeVisible();
+  });
+
+  test(`a hosted member sees Rust build scope and can preserve edits at ${viewport.width}px`, async ({ page }) => {
+    const th = viewport.width < 500;
+    await page.setViewportSize(viewport);
+    await page.route("**/api/account", route => route.fulfill({
+      json: { user: "Member", providers: ["github"], guestDownloadOnly: true },
+    }));
     await page.route("**/api/target", route => route.fulfill({ json: {
       target: "CPython 3.10+ (GIL) · win_amd64 · abi3",
       languages: ["python", "rust"],
-      guestBuildAvailable: true,
+      guestBuildAvailable: false,
       trialExamplesOnly: true,
     } }));
     await page.goto("/");
@@ -87,7 +175,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 740 
     await expect(picker).toHaveValue("4");
     await expect(page.locator(".build-action")).toContainText(/Rust.*CSV/);
     await expect(page.locator(".build-action")).toContainText("Windows x64");
-    await expect(build).toHaveAccessibleDescription(th ? /ทดลอง Build ได้ 1 ครั้ง/ : /One trial build/);
+    await expect(build).toHaveAccessibleDescription(th ? /เฉพาะซอร์สตัวอย่าง/ : /built-in examples only/);
     await expect(build).toBeEnabled();
     const sample = await editor.inputValue();
     const custom = sample + "\n// My edits";
@@ -621,6 +709,29 @@ test("history distinguishes two versions of a module and restores the selected v
   await expect(page.getByRole("textbox", { name: "Wheel version" })).toHaveValue("1.4.0");
 });
 
+test("a disconnected build worker leaves the draft available and suggests retrying", async ({ page }) => {
+  const failed = { status: "failed", errorCode: "worker_unavailable", error: "Could not connect to the build runner." };
+  await page.route("**/api/jobs", route => route.fulfill({
+    status: 202, json: { id: route.request().postDataJSON().id, ...failed },
+  }));
+  await page.route("**/api/jobs/*", route => route.fulfill({ json: failed }));
+  await page.goto("/");
+  await page.getByRole("button", { name: /Rust.*Wheel/ }).click();
+  const editor = page.getByRole("textbox", { name: "Rust source" });
+  const source = "#[pyfunction]\nfn multiply(a: i64, b: i64) -> i64 { a * b }";
+  await editor.fill(source);
+  await page.getByRole("checkbox", { name: "I accept the Terms of Use" }).check();
+  await page.getByRole("button", { name: "Build wheel →" }).click();
+  const result = page.locator("#build-result");
+  await expect(result).toContainText("Could not connect to the build runner.");
+  await expect(result).toContainText("Try again when the runner is back online.");
+  await expect(result.getByText("Compiler details")).toHaveCount(0);
+  await expect(editor).toHaveValue(source);
+  await page.locator(".language").selectOption("th");
+  await expect(result).toContainText("เชื่อมต่อเครื่อง build ไม่สำเร็จ");
+  await expect(result).toContainText("ลอง Build อีกครั้งเมื่อเครื่องกลับมาออนไลน์");
+});
+
 test("the Rust editor loads the Rayon example and explains a build with the Core set", async ({ page }) => {
   await page.route("**/api/account", route => route.fulfill({
     json: { user: "Tester", providers: ["github"], draftScope: "account-a" },
@@ -749,6 +860,7 @@ test("the CSV example builds and can be rebuilt from its saved revision", async 
   const build = page.getByRole("button", { name: "Build wheel →" });
   await build.click();
   await expect(page.getByRole("link", { name: /csv_category_totals.*\.whl/ })).toBeVisible();
+  await expect(page.locator(".download")).toHaveAttribute("download", filename);
   await expect(page.locator(".build-steps h3")).toHaveText(["Download the wheel", "Install with pip", "Try importing from Python"]);
   await expect(page.locator(".build-steps")).toContainText("compare the results before using the wheel with real data");
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);

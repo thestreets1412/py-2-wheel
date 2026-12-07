@@ -300,7 +300,8 @@ h1 em {
 :lang(th) .intro h1 {
   letter-spacing: normal;
 }
-.intro .intro-action {
+.intro .intro-action,
+.sample-wheel .intro-action {
   display: inline-flex;
   align-items: center;
   margin-top: 16px;
@@ -313,6 +314,39 @@ h1 em {
   margin-top: 10px;
   color: #bec1cc;
   text-underline-offset: 3px;
+}
+.sample-wheel pre {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.sample-community {
+  margin-top: 24px;
+  padding: 16px clamp(12px, 2vw, 22px);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--field);
+}
+.sample-community h3 {
+  margin: 0;
+}
+.sample-community-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sample-community-actions a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 1px solid var(--control-edge);
+  border-radius: 6px;
+  font-weight: 600;
+}
+#community-note {
+  margin-bottom: 0;
+  color: var(--muted);
+  font-size: 14px;
 }
 .wheel-tutorial {
   max-width: 820px;

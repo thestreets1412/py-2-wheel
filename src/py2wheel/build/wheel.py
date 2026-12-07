@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from ..config import WHEEL_PYTHON_MIN, module_name
 from ..ir.nodes import Module
 from .project import write_project
-from .sandbox import build_in_sandbox
+from .sandbox import WorkerUnavailable, build_in_sandbox
 
 WINDOWS_TARGET = "x86_64-pc-windows-msvc"
 WINDOWS_PLATFORM = "win_amd64"
@@ -89,6 +89,8 @@ def package_wheel(root: Path, name: str, output: Path, report: Callable[[BuildLo
     if os.getenv("PY2WHEEL_SANDBOX_IMAGE"):
         try:
             build_in_sandbox(root)
+        except WorkerUnavailable:
+            raise
         except RuntimeError as exc:
             event = BuildLog("maturin build", ("docker", "run"), 1, "", str(exc))
             if report:

@@ -8,13 +8,13 @@
 
 ### Guest และเครื่อง Build สำหรับรุ่นถัดไป
 
-รุ่นใน workspace ให้ guest ส่งงานเข้าคิวได้หนึ่งครั้ง รวมงานที่คอมไพล์ไม่ผ่าน คิวเต็มและการส่งคำขอเดิมซ้ำไม่ใช้สิทธิ์เพิ่ม ประวัติส่วนตัวยังต้องล็อกอิน ช่องเวอร์ชันรับ PEP 440 เช่น `1.2.0` หรือ `2.3.0rc1` ร่างและประวัติเดิมใช้ `0.1.0` เมื่อเว้นชื่อโมเดล ระบบใช้ชื่อโมดูลแทน
+รุ่นใน workspace ให้ Guest บนเว็บสาธารณะดาวน์โหลด wheel ที่สร้างไว้ล่วงหน้า ส่วน Build และประวัติส่วนตัวต้องล็อกอิน ช่องเวอร์ชันรับ PEP 440 เช่น `1.2.0` หรือ `2.3.0rc1` ร่างและประวัติเดิมใช้ `0.1.0` เมื่อเว้นชื่อโมเดล ระบบใช้ชื่อโมดูลแทน
 
 ก่อนเปิดบน Railway ให้เตรียมสิ่งต่อไปนี้
 
 1. ใช้ migration [เวอร์ชัน wheel](../../supabase/migrations/20261205050000_wheel_version.sql) และ [เพดานประวัติ](../../supabase/migrations/20261206001000_bound_revision_inserts.sql) ตามลำดับ ฐานข้อมูลจำกัดประวัติบัญชีทั่วไปที่ 20 รายการใหม่ต่อนาทีและ 512 รายการที่ยังเก็บอยู่ ผู้ใช้ลบรายการเก่าได้
-2. ติด persistent volume ให้เว็บหนึ่ง instance ค่าเริ่มต้นเก็บ SQLite ที่ `RAILWAY_VOLUME_MOUNT_PATH` หากตั้ง `PY2WHEEL_DATA_DIR` ให้ชี้ภายใน mount เว็บจะปิดสิทธิ์ guest ถ้าขาด volume การล้าง SQLite จะล้างประวัติการใช้สิทธิ์ด้วย
-3. ให้ทราฟฟิกสาธารณะผ่าน Railway HTTPS proxy เท่านั้น เว็บอ่าน `X-Real-IP` จาก proxy และบันทึก HMAC แยกระหว่าง IP กับเซสชัน ถ้าเคยใช้คีย์ใดคีย์หนึ่ง ระบบจะปฏิเสธงานใหม่ IPv6 นับตาม /64 ผู้ใช้ IP สาธารณะเดียวกันแชร์สิทธิ์ทดลอง การเปลี่ยนทั้ง IP และเซสชันอาจทำให้ระบบนับเป็นคนใหม่ [เอกสาร Railway](https://docs.railway.com/networking/public-networking/specs-and-limits)
+2. ติด persistent volume ให้เว็บหนึ่ง instance ค่าเริ่มต้นเก็บ SQLite ที่ `RAILWAY_VOLUME_MOUNT_PATH` หากตั้ง `PY2WHEEL_DATA_DIR` ให้ชี้ภายใน mount ส่วนไฟล์ตัวอย่างแจกจาก `web/dist/sample-wheels` ในอิมเมจ
+3. ให้ทราฟฟิกสาธารณะผ่าน Railway HTTPS proxy แล้วตรวจว่า Guest ดาวน์โหลดตัวอย่างซ้ำได้ และคำขอ Guest ไปยัง `POST /api/jobs` ได้ `401 sign_in_required` แม้มีคุกกี้ทดลองจากรุ่นก่อน
 4. เตรียม Docker engine ส่วนตัวสำหรับ worker บน Linux amd64 แยกจากเครื่องที่รันบริการอื่น สร้าง image จาก Dockerfile ที่ราก repo แล้วเติม cache ด้วยซอร์สที่ทีมดูแลตามตัวอย่างข้างล่าง
 5. ตั้ง `PY2WHEEL_SANDBOX_IMAGE` ให้ตรงกับ image บน engine (production ใช้ image ID หรือ digest ของรุ่นที่ตรวจแล้ว) ให้เว็บติดต่อ engine ผ่าน `DOCKER_HOST` บน private network พร้อม mutual TLS โดยใช้ `DOCKER_TLS_VERIFY=1` และ `DOCKER_CERT_PATH` เก็บ credential นี้ไว้เฉพาะเว็บ เมื่อยังไม่ตั้ง image เว็บสาธารณะรับเฉพาะซอร์สที่ตรงกับตัวอย่าง หาก worker ที่ตั้งค่าไว้ล้มเหลว ระบบจะรายงานข้อผิดพลาด
 
@@ -46,6 +46,13 @@ if ($LASTEXITCODE -ne 0) { throw 'Worker cache setup failed' }
 ~~~
 
 งานที่รับจากเว็บอ่าน cache แบบ read-only ปิดเครือข่าย และจำกัด CPU, RAM, พื้นที่ชั่วคราวและเวลา หลัง deploy ให้ตรวจการ Build ตัวอย่าง การ Build ซอร์สที่แก้เอง และการใช้สิทธิ์ซ้ำผ่านหน้าเว็บ โควตา Build จำกัดงานที่เข้าคิว สำหรับทราฟฟิก HTTP ปริมาณสูงควรตั้ง rate limit ที่ ingress เพิ่ม
+
+#### ตรวจ worker ก่อนเปิดบน Railway
+
+- ใช้เครื่อง Linux `amd64` แยกสำหรับงาน Build เริ่มที่ 2 vCPU และ RAM 4 GB เพื่อให้มีพื้นที่สำหรับ Docker และงานหนึ่งงานที่จำกัดไว้ที่ 2 GB เก็บ image และ volume `rp2w-cross-registry` กับ `rp2w-xwin-cache` บน Docker engine ของเครื่อง worker
+- ให้ Docker daemon ฟังบน loopback ด้วย mutual TLS หาก worker อยู่นอก Railway ให้เว็บเปิด SSH tunnel ไปยัง worker แล้ว forward พอร์ต loopback ไปยัง Docker daemon ตั้งบัญชี SSH เฉพาะ tunnel ให้ forward ได้แค่ปลายทางนั้น และตรวจ host key ของ worker จากค่าที่บันทึกไว้ ส่วนใบรับรอง TLS ของ daemon ต้องมี SAN ที่ตรงกับชื่อหรือ IP ใน `DOCKER_HOST` [การจำกัดขอบเขต Railway private networking](https://docs.railway.com/networking/private-networking) · [การป้องกัน Docker daemon](https://docs.docker.com/engine/security/protect-access/)
+- ในสภาพแวดล้อมทดสอบ ตั้ง `DOCKER_HOST` เป็นพอร์ตของ tunnel ตั้ง `DOCKER_TLS_VERIFY=1` และชี้ `DOCKER_CERT_PATH` ไปยังโฟลเดอร์ที่มี `ca.pem`, `cert.pem` และ `key.pem` เก็บ private key นอก Git และส่งให้เฉพาะเว็บที่มีสิทธิ์ควบคุม worker ใช้ `docker version` ตรวจว่าติดต่อ daemon ถูกตัว แล้วใช้ค่า `docker image inspect --format '{{.Id}}' py2wheel-worker:release` ของ engine นั้นสำหรับ `PY2WHEEL_SANDBOX_IMAGE`
+- บน Windows x64 ใช้ค่าชุดเดียวกันรัน `python -m pytest -q web/test_rust_build.py` เพื่อตรวจ Core, Rayon, NumPy, CSV, ข้อผิดพลาดของ Rust และซอร์สที่เขียนขึ้นใหม่ สำหรับกรณี NumPy ให้ตั้ง `PY2WHEEL_TEST_NUMPY_WHEELHOUSE` ไปยังโฟลเดอร์ที่มี NumPy wheel ตรงกับ Python ที่ใช้ทดสอบก่อนรัน
 
 ### เปิดบัญชี Supabase Auth
 

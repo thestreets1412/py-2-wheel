@@ -13,7 +13,7 @@ type Entry = {
   id: string; name: string; language?: SourceLanguage;
   file?: string; created?: number; modelName?: string; createdAt?: string; librarySet?: string; wheelVersion?: string;
 };
-export type Account = { user: string | null; providers: string[] };
+export type Account = { user: string | null; providers: string[]; guestDownloadOnly?: boolean };
 const libraryNames: Record<string, string> = {
   [CORE_LIBRARY_SET]: "Core · PyO3",
   [RAYON_LIBRARY_SET]: "Rayon",

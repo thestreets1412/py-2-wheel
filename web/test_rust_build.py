@@ -19,6 +19,45 @@ from workspace import Workspace
 
 SAMPLES = Path(__file__).resolve().parents[1] / "examples/rust2wheel"
 
+@pytest.mark.skipif(sys.platform != "win32", reason="The public sample wheel targets Windows x64")
+def test_public_csv_preflight_wheel(tmp_path):
+    filename = "csv_preflight-0.1.1-cp310-abi3-win_amd64.whl"
+    wheel = Path(__file__).parent / "public/sample-wheels" / filename
+    subprocess.run([sys.executable, "-m", "venv", str(tmp_path / "venv")], check=True, timeout=120)
+    python = str(tmp_path / "venv/Scripts/python.exe")
+    subprocess.run([python, "-I", "-m", "pip", "--isolated", "install", "--no-index", "--no-deps", str(wheel)],
+                   check=True, timeout=60)
+
+    def check_csv(csv_path, *flags):
+        return subprocess.run([python, "-I", str(SAMPLES / "check_csv.py"), str(csv_path), *flags],
+                              capture_output=True, text=True, timeout=15)
+
+    demo = check_csv(SAMPLES / "inventory_sample.csv")
+    assert demo.returncode == 1, demo.stderr
+    assert demo.stdout.splitlines() == [
+        "Record 3: sku needs a value",
+        "Record 4: sku duplicates record 2",
+        "Record 5: name needs a value",
+        "Record 6: column count differs from the header",
+        "4 issue(s) found.",
+    ]
+    orders = tmp_path / "orders.csv"
+    orders.write_bytes('\ufefforder_id,customer_name\r\n001,"A,\r\nInc."\r\n1, B\r\n'.encode("utf-8"))
+    clean = check_csv(orders, "--required", "customer_name", "--unique", "order_id")
+    assert clean.returncode == 0 and "No issues found" in clean.stdout, clean.stderr
+    unknown = check_csv(orders, "--required", "sku")
+    assert unknown.returncode == 2 and "Missing column: sku" in unknown.stderr
+    orders.write_text("order_id,order_id\n001,1\n", encoding="utf-8")
+    duplicate_headers = check_csv(orders, "--unique", "order_id")
+    assert duplicate_headers.returncode == 2 and "distinct column names" in duplicate_headers.stderr
+    for malformed in ('a,"unfinished\nb,b', 'a,"b"tail', 'a,b"c'):
+        orders.write_text("id,name\n" + malformed, encoding="utf-8")
+        rejected = check_csv(orders, "--required", "name")
+        assert rejected.returncode == 2 and "CSV quoting" in rejected.stderr, rejected.stdout
+    orders.write_bytes('id,name\r\n01,"Line ""one"",\r\nline two"\r\n'.encode("utf-8-sig"))
+    assert check_csv(orders, "--required", "name").returncode == 0
+
+
 CSV_CHECKS = r"""
 from collections import defaultdict
 from csv import DictReader
@@ -70,6 +109,59 @@ def submit_and_wait(client, url, source, library_set=None):
             return job_url, job
         time.sleep(0.5)
     raise AssertionError("Rust build timed out")
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32" or not os.getenv("PY2WHEEL_SANDBOX_IMAGE"),
+    reason="Requires Windows x64 and a seeded Docker worker selected by PY2WHEEL_SANDBOX_IMAGE",
+)
+def test_isolated_worker_builds_custom_rust_after_compile_error(tmp_path):
+    broken = '#[pyfunction]\nfn multiply(a: i64, b: i64) -> i64 {\n    "wrong type"\n}'
+    source = "#[pyfunction]\nfn multiply(a: i64, b: i64) -> i64 {\n    a * b\n}"
+    base_url = "http://127.0.0.1:8766"
+    filename = "worker_multiply-0.1.0-cp310-abi3-win_amd64.whl"
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        app = create_app(Workspace(tmp_path, pool, TARGET), 8766)
+        app.config["TESTING"] = True
+        # Separate local test clients each have one trial, but share the build queue.
+        for address, code in [("127.0.0.1", broken), ("127.0.0.2", source)]:
+            client = app.test_client()
+            request = dict(base_url=base_url, environ_overrides={"REMOTE_ADDR": address})
+            accepted = client.post("/api/terms/acceptance", json={"version": TERMS_VERSION}, **request)
+            assert accepted.status_code == 200
+            submitted = client.post("/api/jobs", json={
+                "id": uuid4().hex,
+                "module": "worker_multiply",
+                "language": "rust",
+                "source": code,
+                "librarySet": "core-v1",
+                "termsVersion": TERMS_VERSION,
+            }, **request)
+            assert submitted.status_code == 202, submitted.json
+            assert submitted.json["librarySet"] == "core-v1"
+            job_url = "/api/jobs/" + submitted.json["id"]
+            pool.submit(lambda: None).result(timeout=520)
+            job = client.get(job_url, **request).json
+            download = client.get(job_url + "/wheel", **request)
+            if code == broken:
+                assert job["status"] == "failed" and "mismatched types" in job["error"], job
+                assert (job["line"], job["column"]) == (3, 5)
+                assert download.status_code == 404
+            else:
+                assert job["status"] == "ready" and job["filename"] == filename, job
+                assert download.status_code == 200
+                assert hashlib.sha256(download.data).hexdigest() == job["sha256"]
+                wheel = tmp_path / filename
+                wheel.write_bytes(download.data)
+
+    environment = tmp_path / "venv"
+    subprocess.run([sys.executable, "-m", "venv", str(environment)], check=True, timeout=120)
+    python = environment / "Scripts" / "python.exe"
+    subprocess.run([str(python), "-I", "-m", "pip", "--isolated", "install", "--no-index",
+                    "--no-deps", str(wheel)], check=True, timeout=60)
+    subprocess.run([str(python), "-I", "-c",
+                    "from worker_multiply import multiply; assert multiply(6, 7) == 42; print(multiply(6, 7))"],
+                   check=True, timeout=15)
 
 
 @pytest.mark.parametrize("library_set", ["diagnostic", None, "rayon-v1", "numpy-v1", "csv-v1"])

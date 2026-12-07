@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import json
+import subprocess
 import time
 from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
@@ -171,32 +172,53 @@ def test_supabase_callback_uses_trusted_railway_https(site, monkeypatch):
     headers = {"X-Forwarded-Proto": "https"}
     account = client.get("/api/account", base_url=base, headers=headers)
     assert account.status_code == 200 and account.json["user"] is None
-    guest_headers = {**headers, "X-Py2wheel-Draft-Scope": account.json["draftScope"]}
-    accept_terms(client, base_url=base, headers=guest_headers)
-    denied = client.post("/api/jobs", base_url=base, json=body(), headers=guest_headers)
-    assert denied.status_code == 503 and denied.json["error"] == "guest_unavailable"
-    monkeypatch.setenv("RAILWAY_VOLUME_MOUNT_PATH", str(store.path.parent))
-    sample = dict(body(), language="rust", source=(server.Path(server.__file__).parents[1] / "examples/rust2wheel/add.rs").read_text())
-    trial_headers = {**headers, "X-Py2wheel-Draft-Scope": account.json["draftScope"], "X-Real-IP": "203.0.113.10"}
-    def trial(c, payload, h):
-        return c.post("/api/jobs", base_url=base, json=payload, headers=h)
-    assert trial(client, body(), trial_headers).json["error"] == "guest_example_required"
-    first = trial(client, sample, trial_headers)
-    assert first.status_code == 202
-    assert trial(client, sample, trial_headers).status_code == 202
-    store.update(first.json, status="ready")
-    other = app.test_client()
-    other_scope = other.get("/api/account", base_url=base, headers=headers).json["draftScope"]
-    other_headers = {**trial_headers, "X-Py2wheel-Draft-Scope": other_scope}
-    assert trial(other, dict(sample, id=uuid4().hex), other_headers).json["error"] == "terms_required"
-    accept_terms(other, base_url=base, headers=other_headers)
-    second = trial(other, dict(sample, id=uuid4().hex), other_headers)
-    assert second.status_code == 429 and second.json["error"] == "guest_limit"
-    changed_ip = trial(client, dict(sample, id=uuid4().hex), {**trial_headers, "X-Real-IP": "203.0.113.20"})
-    assert changed_ip.status_code == 429
     response = client.get("/auth/github", base_url=base, headers=headers)
     assert parse_qs(urlsplit(response.location).query)["redirect_to"] == [base + "/auth/github/callback"]
     assert "Secure" in response.headers["Set-Cookie"]
+
+
+@pytest.mark.parametrize("worker_image", [None, "configured-worker"])
+def test_public_guest_can_only_download_sample_wheel(site, monkeypatch, worker_image):
+    store, _, pool = site
+    monkeypatch.setattr(server, "TERMS_VERSION", "v1")
+    monkeypatch.setenv("SUPABASE_URL", "https://project.supabase.co")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test")
+    monkeypatch.setenv("SUPABASE_AUTH_PROVIDERS", "github")
+    monkeypatch.setenv("RAILWAY_VOLUME_MOUNT_PATH", str(store.path.parent))
+    if worker_image:
+        monkeypatch.setenv("PY2WHEEL_SANDBOX_IMAGE", worker_image)
+    else:
+        monkeypatch.delenv("PY2WHEEL_SANDBOX_IMAGE", raising=False)
+    monkeypatch.setattr(server, "ASSETS", server.Path(server.__file__).with_name("public"))
+    host = "app.up.railway.app"
+    client = server.create_app(store, 8766, host).test_client()
+    public_request = dict(base_url="https://" + host, headers={"X-Forwarded-Proto": "https"})
+    for module, version in (("csv_preflight", "0.1.1"), ("csv_category_totals", "0.1.0")):
+        filename = f"{module}-{version}-cp310-abi3-win_amd64.whl"
+        path = "/sample-wheels/" + filename
+        first = client.get(path, **public_request)
+        second = client.get(path, **public_request)
+        assert first.status_code == second.status_code == 200
+        assert first.data == second.data and first.data.startswith(b"PK")
+        assert filename in first.headers["Content-Disposition"]
+        assert "Set-Cookie" not in first.headers and "Set-Cookie" not in second.headers
+    assert client.get("/sample-wheels/missing.whl", **public_request).status_code == 404
+
+    target = client.get("/api/target", **public_request).json
+    assert target["guestBuildAvailable"] is False
+    account = client.get("/api/account", **public_request).json
+    assert account["guestDownloadOnly"] is True and account["user"] is None
+    public_request["headers"]["X-Py2wheel-Draft-Scope"] = account["draftScope"]
+    accept_terms(client, **public_request)
+    source = server.Path(server.__file__).parents[1] / "examples/rust2wheel/csv_category_totals.rs"
+    sample = dict(body(), language="rust", source=source.read_text(encoding="utf-8"), librarySet="csv-v1")
+    for payload in (sample, sample, body()):
+        denied = client.post("/api/jobs", json=payload, **public_request)
+        assert denied.status_code == 401 and denied.json == {"error": "sign_in_required"}
+    with store.db() as db:
+        assert db.execute("SELECT count(*) FROM jobs").fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM guest_claims").fetchone()[0] == 0
+    pool.submit.assert_not_called()
 
 
 def test_public_terms_draft_does_not_require_or_record_acceptance(site, monkeypatch):
@@ -211,7 +233,16 @@ def test_public_terms_draft_does_not_require_or_record_acceptance(site, monkeypa
     public_request = dict(base_url="https://" + host, headers={
         "X-Forwarded-Proto": "https", "X-Real-IP": "203.0.113.10",
     })
+    client.get("/api/account", **public_request)
+    with client.session_transaction(base_url="https://" + host) as session:
+        sid = session["sid"]
+    with store.db() as db:
+        db.execute("INSERT OR REPLACE INTO sessions VALUES (?,?,?,?)", (sid, "member", "Member", time.time() + DAY))
+        db.execute("INSERT INTO supabase_sessions VALUES (?,?,?,?)", (sid, "access", "refresh", time.time() + DAY))
+    monkeypatch.setattr(server.SupabaseAccount, "save_source", Mock())
+    monkeypatch.setattr(server.SupabaseAccount, "reserve_build", Mock(return_value=True))
     account = client.get("/api/account", **public_request)
+    assert account.json["user"] == "Member"
     public_request["headers"]["X-Py2wheel-Draft-Scope"] = account.json["draftScope"]
     assert client.get(TERMS_API, **public_request).json == {
         "version": "draft-test", "acceptedAt": None, "required": False,
@@ -470,6 +501,29 @@ def test_interrupted_build_and_oauth_state(site, tmp_path):
     Workspace(tmp_path, pool, server.TARGET)
     assert c.get("/api/jobs/"+job["id"]).json["status"] == "failed"
     assert c.post("/api/jobs", json=body()).status_code == 429
+
+
+def test_isolated_worker_connection_failure_is_reported_without_local_build(site, monkeypatch):
+    store, app, _ = site
+    client = app.test_client()
+    accept_terms(client)
+    monkeypatch.setenv("PY2WHEEL_SANDBOX_IMAGE", "private-worker")
+
+    def docker_offline(command, **kwargs):
+        assert command[:2] == ["docker", "run"]
+        return subprocess.CompletedProcess(command, 1, b"", b"cannot connect to tcp://private-worker:2376")
+
+    monkeypatch.setattr(subprocess, "run", docker_offline)
+    request = dict(body(), language="rust", source="#[pyfunction]\nfn square(x:i64)->i64 { x*x }")
+    accepted = client.post("/api/jobs", json=request)
+    assert accepted.status_code == 202
+    store.compile(accepted.json, request["source"])
+
+    url = "/api/jobs/" + request["id"]
+    job = client.get(url).json
+    assert (job["status"], job["errorCode"]) == ("failed", "worker_unavailable")
+    assert "private-worker" not in job["error"]
+    assert client.get(url + "/wheel").status_code == 404
 
 
 def test_terms_are_versioned_idempotent_and_checked_before_guest_quota(site, monkeypatch):

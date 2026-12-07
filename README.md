@@ -4,8 +4,9 @@ Write Python. Compile to Rust. Deploy as a Wheel.
 
 Py2Wheel เป็นคอมไพเลอร์ AOT สำหรับฟังก์ชันและคลาส Python ที่ระบุชนิดข้อมูล เครื่องมือจะแปลงซอร์สเป็น typed IR สร้างโค้ด Rust และ PyO3 bindings แล้วใช้ Cargo กับ Maturin สร้าง wheel ที่เรียกใช้จาก Python ได้โดยตรง
 
-- [ลอง Build บนเว็บ rustpy2wheel](https://py-2-wheel-production.up.railway.app/#workspace) เลือกตัวอย่าง typed Python หรือ Rust แล้วดาวน์โหลด wheel สำหรับ Windows x64 โดยไม่ต้องติดตั้งเครื่องมือ Build
+- [ลอง wheel ตัวอย่างบนเว็บ rustpy2wheel](https://py-2-wheel-production.up.railway.app/#workspace) ดาวน์โหลด wheel สำเร็จรูปสำหรับ Windows x64 โดยไม่ต้องล็อกอิน เครื่องมือ Build บนเว็บให้เข้าสู่ระบบด้วย GitHub
 - [ทำตามตัวอย่างบน Windows (ภาษาอังกฤษ)](https://py-2-wheel-production.up.railway.app/guides/typed-python-to-windows-wheel/) สร้าง wheel จาก `count_defects` ติดตั้งด้วย `pip` แล้วเรียกฟังก์ชันจาก Python
+- [ร่วมเสนอไอเดียใน GitHub Issues](https://github.com/thestreets1412/py-2-wheel/issues) เล่าว่าคุณอยากให้ตัวอย่างตรวจ CSV รองรับกฎอะไร หรืออยาก Build wheel ไปใช้กับงานไหน ใช้ข้อมูลสมมติเมื่อยกตัวอย่างใน Issue สาธารณะ
 
 สำหรับการ Build ในเครื่อง ใช้คำสั่ง CLI `py2wheel` ตามขั้นตอนด้านล่าง
 
@@ -148,7 +149,7 @@ if ($job.status -eq 'ready') {
 
 `POST /api/jobs` และ `POST /api/history` รับ `language` เป็น `python` หรือ `rust` ค่าเริ่มต้นสำหรับคำขอและข้อมูลเดิมคือ `python` เมื่อ `GET /api/terms/acceptance` ไม่ได้ส่ง `required: false` การส่ง Build ต้องระบุ `termsVersion` ที่ตรงกับฉบับปัจจุบันและมีบันทึกการยอมรับ การยอมรับ การอ่านงาน และการดาวน์โหลดในตัวอย่างใช้ session เดียวกับตอนส่งงาน ตำแหน่งข้อผิดพลาดของซอร์สเริ่มนับบรรทัดและคอลัมน์ที่ 1
 
-Guest สร้างงานจากหน้าแรกได้ทีละงาน ระบบเก็บ source ที่ส่งมา 24 ชั่วโมงนับจากส่งงาน และให้ดาวน์โหลด wheel 24 ชั่วโมงนับจาก build สำเร็จ ระบบแสดงเวลาหมดอายุและ SHA-256 ที่หน้าผลลัพธ์ สมาชิกบันทึก source เป็นรุ่น เปิดใน editor สร้าง wheel ใหม่ หรือลบรุ่นที่เลือกได้ บัญชี Google และ GitHub แยกกันตามรหัสผู้ใช้ของแต่ละบริการ
+Guest ใน workspace ที่เปิดบนเครื่องตัวเองสร้างงานทดลองจากหน้าแรกได้ เว็บสาธารณะให้ Guest ดาวน์โหลด wheel ตัวอย่างที่สร้างไว้ล่วงหน้า ระบบเก็บ source ของงาน Build 24 ชั่วโมงนับจากส่งงาน และให้ดาวน์โหลด wheel 24 ชั่วโมงนับจาก build สำเร็จ ระบบแสดงเวลาหมดอายุและ SHA-256 ที่หน้าผลลัพธ์ สมาชิกบันทึก source เป็นรุ่น เปิดใน editor สร้าง wheel ใหม่ หรือลบรุ่นที่เลือกได้ บัญชี Google และ GitHub แยกกันตามรหัสผู้ใช้ของแต่ละบริการ
 
 เซิร์ฟเวอร์เก็บข้อมูลใน SQLite ที่ `%LOCALAPPDATA%\Py2Wheel` หรือโฟลเดอร์ที่กำหนดด้วย `PY2WHEEL_DATA_DIR` งานและ session ที่ยังไม่หมดอายุใช้ต่อได้หลังปิดแล้วเปิดใหม่ด้วยที่อยู่เดิม ระบบตรวจอายุทุกครั้งที่ขอไฟล์และล้างข้อมูลเมื่อเริ่มเซิร์ฟเวอร์กับทุก 30 วินาทีระหว่างรัน งานที่ค้างจากการปิดเครื่องจะแสดงสถานะล้มเหลวและเริ่มงานใหม่ได้
 

@@ -15,6 +15,7 @@ from pathlib import Path
 from py2wheel.build.wheel import CROSS_IMAGE, build
 from py2wheel.build.library_sets import CORE_LIBRARY_SET, library_set
 from py2wheel.build.rust import build_rust
+from py2wheel.build.sandbox import WorkerUnavailable
 from py2wheel.benchmark import sample
 from py2wheel.compiler import analyze
 from py2wheel.config import MATURIN_VERSION, PYO3_VERSION
@@ -193,5 +194,8 @@ class Workspace:
                             usage=usage)
         except CompileError as exc:
             self.update(job, status="failed", error=exc.message, line=exc.line, column=exc.column)
+        except WorkerUnavailable:
+            self.update(job, status="failed", errorCode="worker_unavailable",
+                        error="Could not connect to the build runner.")
         except Exception as exc:
             self.update(job, status="failed", error=str(exc))

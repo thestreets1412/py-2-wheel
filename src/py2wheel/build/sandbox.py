@@ -7,10 +7,18 @@ from pathlib import Path
 from uuid import uuid4
 
 
+class WorkerUnavailable(RuntimeError):
+    """Docker could not start an isolated worker."""
+
+
+_WORKER_STARTED = b"py2wheel: worker started\n"
+
 # Only the server-generated manifest, lock, source and optional stub enter the worker.
 _WORKER = """
 import json, os, subprocess, sys
 from pathlib import Path
+sys.stderr.buffer.write(%r)
+sys.stderr.buffer.flush()
 os.chdir('/tmp')
 crate = Path('/tmp/crate')
 (crate / 'src').mkdir(parents=True)
@@ -32,7 +40,7 @@ wheel, = (crate / 'wheels').glob('*.whl')
 if wheel.stat().st_size > 32 * 1024 * 1024:
     sys.exit('Wheel exceeds 32 MiB')
 sys.stdout.buffer.write(wheel.name.encode('ascii') + b'\\n' + wheel.read_bytes())
-"""
+""" % _WORKER_STARTED
 
 
 def build_in_sandbox(root: Path) -> None:
@@ -53,11 +61,18 @@ def build_in_sandbox(root: Path) -> None:
     ]
     try:
         done = subprocess.run(command, input=json.dumps(payload).encode(), capture_output=True, timeout=480)
+    except OSError as exc:
+        raise WorkerUnavailable("Could not start Docker for the build worker") from exc
     except subprocess.TimeoutExpired:
         subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=20)
         raise RuntimeError("Build exceeded the 8-minute limit") from None
     if done.returncode:
-        raise RuntimeError(done.stderr[-16384:].decode("utf8", "replace") or "Isolated build failed")
+        # A Docker connection failure can have the same exit code as a compiler failure.
+        docker_error, started, worker_error = done.stderr.partition(_WORKER_STARTED)
+        if not started:
+            raise WorkerUnavailable(docker_error[-16384:].decode("utf8", "replace")
+                                    or "Docker could not start the build worker")
+        raise RuntimeError(worker_error[-16384:].decode("utf8", "replace") or "Isolated build failed")
     filename, separator, data = done.stdout.partition(b"\n")
     filename = filename.decode("ascii")
     if not separator or not re.fullmatch(r"[a-z0-9_]+-[A-Za-z0-9.!+]+-cp310-abi3-win_amd64\.whl", filename):

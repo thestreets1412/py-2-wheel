@@ -99,7 +99,8 @@ def create_app(store, port, public_host=None):
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             if request.headers.get("Origin") not in (None, origin) or not request.is_json:
                 abort(403)
-        if request.endpoint in (None, "index", "typed_python_guide", "current_terms", "terms", "robots", "sitemap", "asset", "target"):
+        if request.endpoint in (None, "index", "typed_python_guide", "current_terms", "terms", "robots", "sitemap",
+                                "asset", "sample_wheel", "target"):
             return
         with store.db() as db:
             row = db.execute("SELECT * FROM sessions WHERE id=? AND expires>?",
@@ -134,6 +135,8 @@ def create_app(store, port, public_host=None):
                     g.supabase_access_token = auth_session["access_token"]
         with store.db() as db:
             g.account = row["account"] if row else None
+            if public_host and not g.account and request.endpoint == "submit":
+                return jsonify(error="sign_in_required"), 401
             g.label = row["label"] if row else None
             sid = row["id"] if row else None
             if not sid and session.get("guest"):
@@ -195,20 +198,24 @@ def create_app(store, port, public_host=None):
     def asset(name):
         return send_from_directory(ASSETS / "assets", name)
 
-    def guest_storage_available():
-        volume = os.getenv("RAILWAY_VOLUME_MOUNT_PATH")
-        return not public_host or bool(volume and store.path.resolve().is_relative_to(Path(volume).resolve()))
+    @app.get("/sample-wheels/<filename>")
+    def sample_wheel(filename):
+        if not filename.endswith(".whl"):
+            abort(404)
+        return send_from_directory(ASSETS / "sample-wheels", filename,
+                                   as_attachment=True, mimetype="application/octet-stream")
 
     @app.get("/api/target")
     def target():
-        return jsonify(target=store.target, languages=SOURCE_LANGUAGES, guestBuildAvailable=guest_storage_available(),
+        return jsonify(target=store.target, languages=SOURCE_LANGUAGES, guestBuildAvailable=not public_host,
                        trialExamplesOnly=bool(public_host and not os.getenv("PY2WHEEL_SANDBOX_IMAGE")),
                        runner="Linux / Docker" if cross_python_library() or os.getenv("PY2WHEEL_SANDBOX_IMAGE") else None)
 
     @app.get("/api/account")
     def account():
         if supabase:
-            return jsonify(user=g.label, providers=supabase.providers, draftScope=g.draft_scope)
+            return jsonify(user=g.label, providers=supabase.providers, draftScope=g.draft_scope,
+                           guestDownloadOnly=bool(public_host))
         return jsonify(user=g.label, providers=[p for p in PROVIDERS if oauth.create_client(p)], sessionScope=g.draft_scope)
 
     def terms_subject():
@@ -360,9 +367,8 @@ def create_app(store, port, public_host=None):
         return None
 
     def guest_keys():
-        address = request.headers.get("X-Real-IP") if public_host else request.remote_addr
         try:
-            ip = ipaddress.ip_address(address)
+            ip = ipaddress.ip_address(request.remote_addr)
         except ValueError:
             abort(403)
         if ip.version == 6:
@@ -378,11 +384,9 @@ def create_app(store, port, public_host=None):
                 or store.terms_acceptance(terms_subject(), TERMS_VERSION) is None):
             return jsonify(error="terms_required", version=TERMS_VERSION), 409
         trial = not g.account
-        if trial and not guest_storage_available():
-            return jsonify(error="guest_unavailable"), 503
         if public_host and not os.getenv("PY2WHEEL_SANDBOX_IMAGE"):
             if data["source"].replace("\r\n", "\n").strip() not in trial_sources[data["language"]]:
-                return jsonify(error="guest_example_required" if trial else "sandbox_required"), 400
+                return jsonify(error="sandbox_required"), 400
         if supabase and not trial and (error := save_source(data)):
             return error
         def reserve():

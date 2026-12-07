@@ -6,3 +6,5 @@ __pycache__/
 /dist/
 target/
 *.whl
+!/web/public/sample-wheels/csv_category_totals-0.1.0-cp310-abi3-win_amd64.whl
+!/web/public/sample-wheels/csv_preflight-0.1.1-cp310-abi3-win_amd64.whl
