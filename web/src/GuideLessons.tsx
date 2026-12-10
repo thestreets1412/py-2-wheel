@@ -30,7 +30,12 @@ export function GuideLessons({ language, mode, fn, cls }: {
         <li>{th ? "ถ้าโหลดตัวอย่างทับโค้ดที่เขียนไว้ ให้กด “คืนร่างเดิม” ร่าง Python กับ Rust เก็บแยกกันในแท็บเดิม สลับโหมดหรือรีเฟรชแล้วกลับมาทำต่อได้" : "After loading an example over your edits, select Restore draft to get them back. Python and Rust drafts are separate. Resume in the same tab after switching modes or refreshing."}</li>
       </ol>
       <details><summary>{th ? "เก็บโค้ดไว้เปิดในครั้งต่อไป" : "Save code for another visit"}</summary>
-        <p>{th ? "สิทธิ์ทดลองใช้ได้หนึ่งครั้งต่อเบราว์เซอร์และเครือข่าย เมื่อเครื่อง Build ยังไม่มี runner แยก ให้เลือกโค้ดจากเมนูโหลดตัวอย่าง เข้าสู่ระบบด้วย GitHub เพื่อบันทึกซอร์ส ชื่อโมเดล และเวอร์ชันไว้ในประวัติ" : "The trial allows one build per browser and network. If the host has no isolated runner, choose a source from Load example. Sign in with GitHub to save source, model name and version in History."}</p>
+        <p>{th
+          ? "บนเว็บสาธารณะ Guest ดาวน์โหลด wheel ตัวอย่างได้ เข้าสู่ระบบด้วย GitHub เพื่อ Build และเก็บซอร์ส ชื่อที่แสดง และเวอร์ชันไว้ในประวัติ หากเว็บเปิดให้ Build เฉพาะตัวอย่าง ให้เลือกซอร์สจากเมนูโหลดตัวอย่าง"
+          : "On the hosted site, guests can download sample wheels. Sign in with GitHub to build and keep your source, display name and version in History. If the site only builds examples, choose one from Load example."}</p>
+        <p>{th
+          ? "ในพื้นที่ทำงานบนเครื่องของคุณ Guest ทดลอง Build ได้หนึ่งครั้งต่อเบราว์เซอร์และเครือข่าย"
+          : "In a local workspace, guests have one trial build per browser and network."}</p>
       </details>
     </section>
     <section className="lesson" id="functions">

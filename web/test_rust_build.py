@@ -14,10 +14,18 @@ from zipfile import ZipFile
 import requests
 import pytest
 
-from server import TARGET, TERMS_VERSION, create_app
+import server
+from server import TARGET, create_app
 from workspace import Workspace
 
 SAMPLES = Path(__file__).resolve().parents[1] / "examples/rust2wheel"
+
+
+@pytest.fixture
+def active_terms_version(monkeypatch):
+    version = "v1"
+    monkeypatch.setattr(server, "TERMS_VERSION", version)
+    return version
 
 @pytest.mark.skipif(sys.platform != "win32", reason="The public sample wheel targets Windows x64")
 def test_public_csv_preflight_wheel(tmp_path):
@@ -90,8 +98,8 @@ for invalid, error in (
 """
 
 
-def submit_and_wait(client, url, source, library_set=None):
-    data = dict(id=uuid4().hex, language="rust", module="math_native", source=source, termsVersion=TERMS_VERSION)
+def submit_and_wait(client, url, source, terms_version, library_set=None):
+    data = dict(id=uuid4().hex, language="rust", module="math_native", source=source, termsVersion=terms_version)
     data["wheelVersion"] = "2.3.0rc1"
     if library_set is not None:
         data["librarySet"] = library_set
@@ -115,7 +123,7 @@ def submit_and_wait(client, url, source, library_set=None):
     sys.platform != "win32" or not os.getenv("PY2WHEEL_SANDBOX_IMAGE"),
     reason="Requires Windows x64 and a seeded Docker worker selected by PY2WHEEL_SANDBOX_IMAGE",
 )
-def test_isolated_worker_builds_custom_rust_after_compile_error(tmp_path):
+def test_isolated_worker_builds_custom_rust_after_compile_error(tmp_path, active_terms_version):
     broken = '#[pyfunction]\nfn multiply(a: i64, b: i64) -> i64 {\n    "wrong type"\n}'
     source = "#[pyfunction]\nfn multiply(a: i64, b: i64) -> i64 {\n    a * b\n}"
     base_url = "http://127.0.0.1:8766"
@@ -127,7 +135,7 @@ def test_isolated_worker_builds_custom_rust_after_compile_error(tmp_path):
         for address, code in [("127.0.0.1", broken), ("127.0.0.2", source)]:
             client = app.test_client()
             request = dict(base_url=base_url, environ_overrides={"REMOTE_ADDR": address})
-            accepted = client.post("/api/terms/acceptance", json={"version": TERMS_VERSION}, **request)
+            accepted = client.post("/api/terms/acceptance", json={"version": active_terms_version}, **request)
             assert accepted.status_code == 200
             submitted = client.post("/api/jobs", json={
                 "id": uuid4().hex,
@@ -135,7 +143,7 @@ def test_isolated_worker_builds_custom_rust_after_compile_error(tmp_path):
                 "language": "rust",
                 "source": code,
                 "librarySet": "core-v1",
-                "termsVersion": TERMS_VERSION,
+                "termsVersion": active_terms_version,
             }, **request)
             assert submitted.status_code == 202, submitted.json
             assert submitted.json["librarySet"] == "core-v1"
@@ -165,7 +173,7 @@ def test_isolated_worker_builds_custom_rust_after_compile_error(tmp_path):
 
 
 @pytest.mark.parametrize("library_set", ["diagnostic", None, "rayon-v1", "numpy-v1", "csv-v1"])
-def test_rust_guest_download_and_source_coordinates(tmp_path, library_set):
+def test_rust_guest_download_and_source_coordinates(tmp_path, library_set, active_terms_version):
     with ThreadPoolExecutor(max_workers=1) as pool, make_server("127.0.0.1", 0, None) as http:
         http.set_app(create_app(Workspace(tmp_path, pool, TARGET), http.server_port))
         base = f"http://127.0.0.1:{http.server_port}"
@@ -175,12 +183,12 @@ def test_rust_guest_download_and_source_coordinates(tmp_path, library_set):
         try:
             with requests.Session() as client:
                 client.trust_env = False
-                acceptance = client.post(base + "/api/terms/acceptance", json={"version": TERMS_VERSION}, timeout=10)
+                acceptance = client.post(base + "/api/terms/acceptance", json={"version": active_terms_version}, timeout=10)
                 assert acceptance.status_code == 200 and acceptance.json()["acceptedAt"] is not None
                 if library_set == "diagnostic":
                     bad_line = '\t/* ทดสอบ 🦀 */ "wrong"'
                     source = "#[pyfunction]\r\nfn broken() -> i64 {\r\n" + bad_line + "\r\n}"
-                    url, failed = submit_and_wait(client, jobs, source)
+                    url, failed = submit_and_wait(client, jobs, source, active_terms_version)
                     assert failed["status"] == "failed" and "mismatched types" in failed["error"], failed
                     assert (failed["line"], failed["column"]) == (3, bad_line.index('"') + 1)
                     assert client.get(url + "/wheel", timeout=10).status_code == 404
@@ -190,7 +198,7 @@ def test_rust_guest_download_and_source_coordinates(tmp_path, library_set):
                          "csv-v1": "csv_category_totals.rs"}.get(library_set)
                 sources = ("add.rs", "inspector.rs", extra) if extra else ("add.rs", "inspector.rs")
                 source = "\n".join((SAMPLES / file).read_text(encoding="utf8") for file in sources)
-                url, ready = submit_and_wait(client, jobs, source, library_set)
+                url, ready = submit_and_wait(client, jobs, source, active_terms_version, library_set)
                 assert ready["status"] == "ready", ready
                 response = client.get(url + "/wheel", timeout=10)
                 response.raise_for_status()

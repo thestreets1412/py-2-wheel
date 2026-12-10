@@ -1,7 +1,9 @@
 import { expect, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
 
-const termsVersion = readFileSync(new URL("../terms-version.txt", import.meta.url), "utf8").trim();
+const publishedTermsVersion = readFileSync(new URL("../terms-version.txt", import.meta.url), "utf8").trim();
+const activeTermsVersion = "v1";
+const nextActiveTermsVersion = "v2";
 
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/account", route => route.fulfill({ json: { user: null, providers: [] } }));
@@ -11,10 +13,10 @@ test.beforeEach(async ({ page }) => {
   let acceptedAt: number | null = null;
   await page.route("**/api/terms/acceptance", route => {
     if (route.request().method() === "POST") {
-      expect(route.request().postDataJSON()).toEqual({ version: termsVersion });
+      expect(route.request().postDataJSON()).toEqual({ version: activeTermsVersion });
       acceptedAt ??= 1796553600;
     }
-    return route.fulfill({ json: { version: termsVersion, acceptedAt } });
+    return route.fulfill({ json: { version: activeTermsVersion, acceptedAt } });
   });
 });
 
@@ -46,6 +48,14 @@ test("the typed Python tutorial is linked and readable without JavaScript", asyn
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Compile typed Python to a Windows wheel");
     await expect(page.locator("pre").first()).toContainText("def count_defects(");
     await expect(page.locator("pre").last()).toContainText("pip install --no-index");
+    const footer = page.getByRole("contentinfo");
+    await expect(footer.locator('a[href^="/terms/"]')).toHaveCount(1);
+    await footer.getByRole("link", { name: "Terms of Use", exact: true }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Terms of Use");
+    await page.getByRole("link", { name: "ภาษาไทย" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("ข้อกำหนดการใช้งาน");
+    await page.goBack();
+    await page.goBack();
     await page.getByRole("link", { name: "Open the wheel builder" }).click();
     await expect(page).toHaveURL(/\/#workspace$/);
   } finally {
@@ -192,6 +202,75 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 740 
   });
 }
 
+for (const { width, height, mode } of [
+  { width: 1280, height: 800, mode: "Python" },
+  { width: 1280, height: 800, mode: "Rust" },
+  { width: 360, height: 740, mode: "Python" },
+  { width: 360, height: 740, mode: "Rust" },
+] as const) {
+  test(`reviews the ${mode} editor and settings before Build at ${width}px`, async ({ page }) => {
+    const th = width === 360;
+    await page.setViewportSize({ width, height });
+    await page.route("**/api/terms/acceptance", route => route.fulfill({
+      json: { version: "draft-1", acceptedAt: null, required: false },
+    }));
+    const submissions: unknown[] = [];
+    await page.route("**/api/jobs/*", route => route.fulfill({
+      json: { id: route.request().url().split("/").at(-1), module: "reviewed_module", status: "queued" },
+    }));
+    await page.route("**/api/jobs", route => {
+      const data = route.request().postDataJSON();
+      submissions.push(data);
+      return route.fulfill({ status: 202, json: { id: data.id, module: data.module, status: "queued" } });
+    });
+    await page.goto("/#workspace");
+    if (th) await page.locator("select.language").selectOption("th");
+    await page.getByRole("button", { name: new RegExp(`${mode}.*Wheel`) }).click();
+    const editor = page.locator("textarea");
+    const moduleName = page.getByRole("textbox", { name: th ? "ชื่อโมดูลสำหรับ import" : "Module name for import", exact: true });
+    const modelName = page.getByRole("textbox", { name: th ? "ชื่อที่แสดงในประวัติ (ไม่บังคับ)" : "Display name in history (optional)", exact: true });
+    const version = page.getByRole("textbox", { name: th ? "เวอร์ชัน wheel" : "Wheel version" });
+    const build = page.locator("button[form=build-settings]");
+    const terms = page.locator(".build-terms a");
+    const history = page.locator("#guest-build-note a");
+    await expect(build).toBeEnabled();
+    await page.getByRole("link", { name: th ? "ตรวจโค้ดและตั้งค่า" : "Review code and settings" }).click();
+    await expect(page).toHaveURL(/#source-code$/);
+    await expect(editor).toBeFocused();
+    await expect(editor).toBeInViewport();
+    expect(submissions).toHaveLength(0);
+
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Shift+Tab");
+    await expect(page.locator(".toolbar button")).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(editor).toBeFocused();
+
+    await page.keyboard.press("Escape");
+    for (const field of [page.getByRole("separator"), moduleName, modelName, version, terms, history, build]) {
+      await page.keyboard.press("Tab");
+      await expect(field).toBeFocused();
+    }
+    await expect(build).toHaveAccessibleDescription(th ? /ทดลอง Build ได้ 1 ครั้ง/ : /One trial build/);
+    await expect(page.locator("#guest-build-note")).toBeInViewport();
+    await moduleName.fill("");
+    await build.click();
+    await expect(moduleName).toBeFocused();
+    expect(submissions).toHaveLength(0);
+
+    await moduleName.fill("reviewed_module");
+    await expect(modelName).toHaveAccessibleDescription(th ? "เว้นว่างเพื่อใช้ชื่อโมดูล" : "Leave blank to use the module name.");
+    await expect(modelName).toHaveValue("");
+    await expect(modelName).toHaveAttribute("placeholder", "reviewed_module");
+    if (mode === "Rust") await moduleName.press("Enter");
+    else await build.click();
+    await expect(page.locator("#build-result progress")).toBeVisible();
+    expect(submissions).toEqual([expect.objectContaining({
+      module: "reviewed_module", modelName: "", language: mode.toLowerCase(),
+    })]);
+  });
+}
+
 test("the homepage example link focuses the picker after a slow account lookup", async ({ page }) => {
   const lookup = Promise.withResolvers<void>();
   await page.route("**/api/account", async route => {
@@ -232,6 +311,33 @@ test("GitHub is the only sign-in option and remains usable on a narrow screen", 
   await expect(signIn).toBeVisible();
 });
 
+test("history points guests to the editor when GitHub sign-in is unavailable", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  let providers: string[] = [];
+  await page.route("**/api/account", route => route.fulfill({ json: { user: null, providers } }));
+  await page.goto("/?login=failed#private-history");
+  const history = page.locator("#private-history");
+  const draft = "# keep my local source";
+  await page.locator("#source-code").fill(draft);
+  await expect(history.getByText("Account history is unavailable on this machine.")).toBeVisible();
+  await expect(history).toContainText("copy your source into a local file before closing this tab.");
+  await expect(history.getByRole("alert")).toHaveCount(0);
+  await expect(history.getByRole("button", { name: "Sign in with GitHub" })).toHaveCount(0);
+  await expect(history.getByRole("link", { name: "Sign in with GitHub" })).toHaveCount(0);
+  await history.getByRole("link", { name: "Open the editor" }).press("Enter");
+  await expect(page).toHaveURL(/#source-code$/);
+  await expect(page.locator("#source-code")).toBeFocused();
+  await expect(page.locator("#source-code")).toHaveValue(draft);
+
+  providers = ["google"];
+  await page.reload();
+  await page.getByRole("combobox", { name: "Language" }).selectOption("th");
+  await expect(history.getByText("ประวัติบัญชียังใช้ไม่ได้บนเครื่องนี้")).toBeVisible();
+  await expect(history).toContainText("คัดลอกโค้ดไปบันทึกเป็นไฟล์ในเครื่องก่อนปิดแท็บ");
+  await expect(history.getByRole("button")).toHaveCount(0);
+  await expect(history.getByRole("link", { name: "เปิดตัวแก้ไขโค้ด" })).toHaveAttribute("href", "#source-code");
+});
+
 for (const viewport of [{ width: 1280, height: 800 }, { width: 360, height: 640 }]) {
   test(`footer, navbar and language on both pages at ${viewport.width}px`, async ({ page }) => {
     await page.setViewportSize(viewport);
@@ -240,7 +346,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 360, height: 640 
     await expect(language).toHaveValue("en");
     await language.selectOption("th");
     await page.getByRole("switch").click();
-    for (const url of ["/", "/?page=guide&mode=rust"]) {
+    for (const url of ["/#workspace", "/?page=guide&mode=rust"]) {
       await page.goto(url);
       await expect(page.locator("html")).toHaveAttribute("lang", "th");
       await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
@@ -256,6 +362,9 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 360, height: 640 
       expect(await page.evaluate(() => scrollY)).toBeGreaterThan(0);
       expect(await page.getByRole("banner").evaluate(el => el.getBoundingClientRect().top)).toBe(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+      await page.getByRole("link", { name: "rustpy2wheel – หน้าแรก" }).press("Enter");
+      await expect(page).toHaveURL(/\/$/);
+      await expect(page.locator(".intro h1")).toBeInViewport();
     }
   });
 }
@@ -299,6 +408,64 @@ test("a draft remains restorable after viewing examples and switching modes", as
   await expect(page.getByRole("button", { name: "Restore draft" })).toHaveCount(0);
 });
 
+for (const mode of ["Python", "Rust"] as const) {
+  test(`opening a ${mode} file preserves the draft and its settings after reload`, async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("button", { name: new RegExp(`${mode}.*Wheel`) }).click();
+    const rust = mode === "Rust";
+    const extension = rust ? "rs" : "py";
+    const editor = page.getByRole("textbox", { name: `${mode} source` });
+    const moduleName = page.getByRole("textbox", { name: "Module name for import" });
+    const modelName = page.getByRole("textbox", { name: "Display name in history (optional)" });
+    const wheelVersion = page.getByRole("textbox", { name: "Wheel version" });
+    const librarySet = page.getByRole("combobox", { name: "Library set" });
+    const upload = page.locator('input[type="file"]');
+    const restore = page.getByRole("button", { name: "Restore draft" });
+    const source = rust ? "// local changes" : "# local changes";
+    const replacement = rust ? "// new file" : "# new file";
+
+    await editor.fill(source);
+    await moduleName.fill("local_module");
+    await modelName.fill("Local model");
+    await wheelVersion.fill("2.4.0");
+    if (rust) {
+      await librarySet.selectOption("rayon-v1");
+      await page.getByRole("combobox", { name: "Load example" }).selectOption({ label: "Class example" });
+    }
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: new RegExp(`Open \\.${extension} file`) }).click();
+    await (await chooser).setFiles({ name: `incoming.${extension}`, mimeType: "text/plain", buffer: Buffer.from(replacement) });
+    await expect(editor).toHaveValue(replacement);
+    await expect(page.locator(".toolbar strong")).toContainText(`incoming.${extension}`);
+
+    if (!rust) {
+      // An empty selection and rejected files must leave both the current draft and backup intact.
+      await upload.setInputFiles([]);
+      await upload.setInputFiles({ name: "wrong.txt", mimeType: "text/plain", buffer: Buffer.from("wrong type") });
+      await expect(page.getByRole("alert")).toHaveText("Choose a .py file no larger than 192 KiB.");
+      await page.evaluate(() => {
+        File.prototype.text = () => Promise.reject(new Error("File is unavailable"));
+      });
+      await upload.setInputFiles({ name: "unreadable.py", mimeType: "text/plain", buffer: Buffer.from("unreadable") });
+      await expect(page.getByRole("alert")).toHaveText("Could not read the file.");
+      await expect(editor).toHaveValue(replacement);
+    }
+
+    await page.reload();
+    await expect(editor).toHaveValue(replacement);
+    await restore.click();
+    await expect(editor).toHaveValue(source);
+    await expect(editor).toBeFocused();
+    await expect(editor).toBeInViewport();
+    await expect(page.locator(".toolbar strong")).toContainText(rust ? "add.rs" : "inspection.py");
+    await expect(moduleName).toHaveValue("local_module");
+    await expect(modelName).toHaveValue("Local model");
+    await expect(wheelVersion).toHaveValue("2.4.0");
+    if (rust) await expect(librarySet).toHaveValue("rayon-v1");
+    await expect(restore).toHaveCount(0);
+  });
+}
+
 test("opening examples preserves a draft with just a custom model name or library set", async ({ page }) => {
   await page.route("**/api/account", route => route.fulfill({
     json: { user: "Tester", providers: ["github"], draftScope: "account-a" },
@@ -306,7 +473,7 @@ test("opening examples preserves a draft with just a custom model name or librar
   await page.route("**/api/history?*", route => route.fulfill({ json: [] }));
   await page.goto("/");
   await page.getByRole("button", { name: /Rust.*Wheel/ }).click();
-  const model = page.getByRole("textbox", { name: "Model name" });
+  const model = page.getByRole("textbox", { name: "Display name in history (optional)" });
   const libraries = page.getByRole("combobox", { name: "Library set" });
   const restore = page.getByRole("button", { name: "Restore draft" });
   await model.fill("QC model");
@@ -335,14 +502,14 @@ test("terms acceptance follows the account while a draft follows its session", a
       expect(route.request().headers()["x-py2wheel-draft-scope"]).toBe(draftScope);
       acceptances.set(account, 1796553600);
     }
-    return route.fulfill({ json: { version: termsVersion, acceptedAt: acceptances.get(account) ?? null } });
+    return route.fulfill({ json: { version: activeTermsVersion, acceptedAt: acceptances.get(account) ?? null } });
   });
   await page.goto("/");
   const source = "def private_draft() -> int:\n    return 42";
   await page.locator("textarea").fill(source);
   const terms = page.getByRole("checkbox", { name: "I accept the Terms of Use" });
   await terms.check();
-  await expect(page.getByText(`Acceptance recorded for ${termsVersion}.`)).toBeVisible();
+  await expect(page.getByText(`Acceptance recorded for ${activeTermsVersion}.`)).toBeVisible();
   await page.reload();
   await expect(page.locator("textarea")).toHaveValue(source);
   await expect(terms).toBeChecked();
@@ -358,6 +525,10 @@ test("terms acceptance follows the account while a draft follows its session", a
 
 test("a Thai guest can read terms without losing the draft or using the trial before Build", async ({ page, context }) => {
   await page.setViewportSize({ width: 390, height: 740 });
+  let acceptancePosts = 0;
+  page.on("request", request => {
+    if (request.url().endsWith("/api/terms/acceptance") && request.method() === "POST") acceptancePosts++;
+  });
   await page.route("**/api/target", route => route.fulfill({
     json: { target: "win-amd64", languages: ["python", "rust"], guestBuildAvailable: true },
   }));
@@ -365,37 +536,67 @@ test("a Thai guest can read terms without losing the draft or using the trial be
     module: "inspection_native", status: "ready", filename: "inspection_native-0.1.0-cp310-abi3-win_amd64.whl",
   };
   const submitted: string[] = [];
+  await context.route(`**/terms/${activeTermsVersion}/th/`, route => route.fulfill({
+    contentType: "text/html; charset=utf-8",
+    body: '<html lang="th"><h1>ข้อกำหนดการใช้งาน</h1></html>',
+  }));
   await page.route("**/api/jobs/*", route => route.fulfill({
     json: { ...readyJob, id: new URL(route.request().url()).pathname.split("/").at(-1) },
   }));
   await page.route("**/api/jobs", route => {
     const request = route.request().postDataJSON();
-    expect(request.termsVersion).toBe(termsVersion);
+    expect(request.termsVersion).toBe(activeTermsVersion);
     submitted.push(request.source);
     return route.fulfill({ status: 202, json: { ...readyJob, id: request.id } });
   });
   await page.goto("/#workspace");
-  await page.getByRole("combobox", { name: "Language" }).selectOption("th");
+  const language = page.locator("select.language");
+  await language.selectOption("th");
   const source = "def test_result() -> int:\n    return 42";
   await page.locator("textarea").fill(source);
   const terms = page.getByRole("checkbox", { name: "ฉันยอมรับข้อกำหนดการใช้งาน" });
+  const termsFeedback = page.locator(".build-terms").getByRole("alert");
+  const moduleName = page.locator("#build-module-name");
   const build = page.locator('button[form="build-settings"]');
   await expect(terms).not.toBeChecked();
+  const originalModule = await moduleName.inputValue();
+  for (const invalidName of ["", "invalid-name", "ends_with_"]) {
+    await moduleName.fill(invalidName);
+    await build.click();
+    await expect(moduleName).toBeFocused();
+    await expect(termsFeedback).toHaveCount(0);
+  }
+  await moduleName.fill(originalModule);
+
   await build.click();
   await expect(terms).toBeFocused();
+  await expect(terms).toHaveAttribute("aria-invalid", "true");
+  await expect(terms).toHaveAccessibleDescription(/กรุณาตรวจและยอมรับข้อกำหนดฉบับปัจจุบันก่อนส่ง Build/);
+  await expect(termsFeedback).toHaveText("กรุณาตรวจและยอมรับข้อกำหนดฉบับปัจจุบันก่อนส่ง Build");
+  await language.selectOption("en");
+  await expect(termsFeedback).toHaveText("Review and accept the current Terms of Use before submitting a build.");
+  await language.selectOption("th");
   expect(submitted).toEqual([]);
+  expect(acceptancePosts).toBe(0);
 
   const [termsPage] = await Promise.all([
     context.waitForEvent("page"),
     page.getByRole("link", { name: "อ่านข้อกำหนดการใช้งาน (เปิดแท็บใหม่)" }).click(),
   ]);
-  await expect(termsPage).toHaveURL(new URL(`/terms/${termsVersion}/th/`, page.url()).href);
+  await expect(termsPage).toHaveURL(new URL(`/terms/${activeTermsVersion}/th/`, page.url()).href);
   await expect(termsPage.getByRole("heading", { level: 1 })).toHaveText("ข้อกำหนดการใช้งาน");
   await termsPage.close();
   await expect(page.locator("textarea")).toHaveValue(source);
   await expect(terms).not.toBeChecked();
-  await terms.check();
-  await expect(page.getByText(`บันทึกการยอมรับฉบับ ${termsVersion} แล้ว`)).toBeVisible();
+  await terms.press("Space");
+  await expect(page.getByText(`บันทึกการยอมรับฉบับ ${activeTermsVersion} แล้ว`)).toBeVisible();
+  await expect(terms).toBeFocused();
+  await expect(termsFeedback).toHaveCount(0);
+  expect(acceptancePosts).toBe(1);
+  await page.keyboard.press("Space");
+  await expect(terms).toBeChecked();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: "บัญชีและประวัติ" })).toBeFocused();
   expect(submitted).toEqual([]);
   await build.click();
   await expect(page.getByRole("link", { name: /inspection_native.*\.whl/ })).toBeVisible();
@@ -407,15 +608,15 @@ test("an open editor requests new acceptance after the required version changes"
   let nextVersionActive = false;
   let submitted = 0;
   await page.route("**/api/terms/acceptance", route => {
-    const version = nextVersionActive ? "draft-next" : termsVersion;
+    const version = nextVersionActive ? nextActiveTermsVersion : activeTermsVersion;
     const needsAcceptance = nextVersionActive && route.request().method() === "GET";
     return route.fulfill({ json: { version, acceptedAt: needsAcceptance ? null : 1796553600 } });
   });
   await page.route("**/api/jobs", route => {
     submitted++;
-    expect(route.request().postDataJSON().termsVersion).toBe(termsVersion);
+    expect(route.request().postDataJSON().termsVersion).toBe(activeTermsVersion);
     nextVersionActive = true;
-    return route.fulfill({ status: 409, json: { error: "terms_required", version: "draft-next" } });
+    return route.fulfill({ status: 409, json: { error: "terms_required", version: nextActiveTermsVersion } });
   });
   await page.goto("/");
   const source = "def still_here() -> int:\n    return 42";
@@ -426,22 +627,26 @@ test("an open editor requests new acceptance after the required version changes"
   await expect(page.getByRole("alert")).toContainText("Review and accept the current Terms of Use");
   await expect(checkbox).toBeEnabled();
   await expect(checkbox).not.toBeChecked();
-  await expect(page.getByRole("link", { name: "Read the Terms of Use (opens in a new tab)" })).toHaveAttribute("href", "/terms/draft-next/");
+  await expect(checkbox).toHaveAccessibleDescription(/Review and accept the current Terms/);
+  await page.getByRole("button", { name: "Build wheel →" }).click();
+  await expect(page.getByRole("alert")).toHaveCount(1);
+  await expect(checkbox).toBeFocused();
+  await expect(page.getByRole("link", { name: "Read the Terms of Use (opens in a new tab)" })).toHaveAttribute("href", `/terms/${nextActiveTermsVersion}/`);
   await checkbox.click();
-  await expect(page.getByText("Acceptance recorded for draft-next.")).toBeVisible();
+  await expect(page.getByText(`Acceptance recorded for ${nextActiveTermsVersion}.`)).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(page.locator("textarea")).toHaveValue(source);
   expect(submitted).toBe(1);
 });
 
 test("an outdated checkbox explains why another confirmation is needed", async ({ page }) => {
-  let version = termsVersion;
+  let version = activeTermsVersion;
   let attempts = 0;
   await page.route("**/api/terms/acceptance", route => {
     if (route.request().method() === "GET") return route.fulfill({ json: { version, acceptedAt: null } });
     attempts++;
     if (attempts === 1) {
-      version = "draft-next";
+      version = nextActiveTermsVersion;
       return route.fulfill({ status: 409, json: { error: "terms_required", version } });
     }
     if (attempts === 2) return route.fulfill({ status: 503, json: {} });
@@ -452,37 +657,67 @@ test("an outdated checkbox explains why another confirmation is needed", async (
   await checkbox.click();
   await expect(page.getByRole("alert")).toContainText("Review and accept the current Terms");
   await expect(checkbox).not.toBeChecked();
-  await expect(page.getByRole("link", { name: /Read the Terms/ })).toHaveAttribute("href", "/terms/draft-next/");
+  await expect(page.getByRole("link", { name: /Read the Terms/ })).toHaveAttribute("href", `/terms/${nextActiveTermsVersion}/`);
   await checkbox.click();
   await expect(page.getByRole("alert")).toContainText("Could not record your acceptance");
   await expect(checkbox).not.toBeChecked();
   await checkbox.click();
-  await expect(page.getByText("Acceptance recorded for draft-next.")).toBeVisible();
+  await expect(page.getByText(`Acceptance recorded for ${nextActiveTermsVersion}.`)).toBeVisible();
 });
 
-test("both terms links open from the coding guide without an account API", async ({ page }) => {
-  await page.goto("/?page=guide");
-  for (const [link, heading] of [["Terms of Use", "Terms of Use"], ["ข้อกำหนดการใช้งาน", "ข้อกำหนดการใช้งาน"]]) {
-    await page.locator("footer").getByRole("link", { name: link, exact: true }).click();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText(heading);
-    await page.goBack();
+test("the footer terms link follows the navbar language and the terms logo returns home", async ({ page }) => {
+  for (const entry of ["/#workspace", "/?page=guide"]) {
+    await page.goto(entry);
+    const termsLink = page.getByRole("contentinfo").locator('a[href^="/terms/"]');
+    for (const [language, title, suffix, home] of [
+      ["en", "Terms of Use", "", "Home"],
+      ["th", "ข้อกำหนดการใช้งาน", "th/", "หน้าแรก"],
+    ]) {
+      await page.locator("select.language").selectOption(language);
+      await expect(termsLink).toHaveCount(1);
+      await expect(termsLink).toHaveText(title);
+      await expect(termsLink).toHaveAttribute("href", "/terms/" + suffix);
+      await termsLink.click();
+      await expect(page).toHaveURL(new RegExp(`/terms/${publishedTermsVersion}/${suffix}$`));
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
+      await page.getByRole("link", { name: `rustpy2wheel – ${home}` }).click();
+      await expect(page).toHaveURL(/\/$/);
+      await expect(page.locator(".intro h1")).toBeInViewport();
+      await page.goto(entry);
+    }
   }
 });
 
-test("a public terms draft is readable and leaves the build available without acceptance", async ({ page }) => {
-  await page.route("**/api/terms/acceptance", route => route.fulfill({
-    json: { version: termsVersion, acceptedAt: null, required: false },
+test("a local terms draft is readable in both languages and lets guests build without acceptance", async ({ page }) => {
+  const draftTermsVersion = "draft-1";
+  let acceptancePosts = 0;
+  await page.route("**/api/terms/acceptance", route => {
+    if (route.request().method() === "POST") {
+      acceptancePosts++;
+      return route.fulfill({ status: 409, json: { error: "terms_not_active" } });
+    }
+    return route.fulfill({ json: { version: draftTermsVersion, acceptedAt: null, required: false } });
+  });
+  await page.route("**/api/target", route => route.fulfill({
+    json: { target: "win-amd64", languages: ["python", "rust"], guestBuildAvailable: true },
   }));
   await page.route("**/api/jobs", route => route.fulfill({
-    status: 429, json: { error: "guest_limit" },
+    status: 202, json: { id: route.request().postDataJSON().id, module: "inspection_native", status: "queued" },
   }));
   await page.goto("/");
   await expect(page.getByRole("link", { name: "Read the draft Terms of Use (opens in a new tab)" }))
-    .toHaveAttribute("href", `/terms/${termsVersion}/`);
+    .toHaveAttribute("href", `/terms/${draftTermsVersion}/`);
   await expect(page.getByRole("checkbox", { name: "I accept the Terms of Use" })).toHaveCount(0);
-  const request = page.waitForRequest(r => r.url().endsWith("/api/jobs") && r.method() === "POST");
-  await page.getByRole("button", { name: "Build wheel →" }).click();
-  expect((await request).postDataJSON()).not.toHaveProperty("termsVersion");
+  await page.getByRole("combobox", { name: "Language" }).selectOption("th");
+  await expect(page.getByRole("link", { name: "อ่านร่างข้อกำหนดการใช้งาน (เปิดแท็บใหม่)" }))
+    .toHaveAttribute("href", `/terms/${draftTermsVersion}/th/`);
+  await expect(page.getByRole("checkbox", { name: "ฉันยอมรับข้อกำหนดการใช้งาน" })).toHaveCount(0);
+  const response = page.waitForResponse(r => r.url().endsWith("/api/jobs") && r.request().method() === "POST");
+  await page.getByRole("button", { name: "สร้าง wheel →" }).click();
+  const submitted = await response;
+  expect(submitted.status()).toBe(202);
+  expect(submitted.request().postDataJSON()).not.toHaveProperty("termsVersion");
+  expect(acceptancePosts).toBe(0);
 });
 
 test("a runner retries a failed lookup and stops an old tab after sign-in changes", async ({ page }) => {
@@ -496,7 +731,7 @@ test("a runner retries a failed lookup and stops an old tab after sign-in change
       return route.fulfill({ status: 409, json: { error: "session_changed" } });
     }
     if (++lookups === 1) return route.fulfill({ status: 503, json: {} });
-    return route.fulfill({ json: { version: termsVersion, acceptedAt: null } });
+    return route.fulfill({ json: { version: activeTermsVersion, acceptedAt: null } });
   });
   await page.goto("/");
   const build = page.getByRole("button", { name: "Build wheel →" });
@@ -531,13 +766,13 @@ test("Build retries reuse the submission ID and keep source and model name", asy
   const source = "def answer() -> int:\n    return 42";
   const modelName = "ตรวจตำหนิ รุ่น 2";
   await page.locator("textarea").fill(source);
-  await page.getByRole("textbox", { name: "Model name" }).fill(modelName);
+  await page.getByRole("textbox", { name: "Display name in history (optional)" }).fill(modelName);
   await page.getByRole("checkbox", { name: "I accept the Terms of Use" }).check();
   const build = page.getByRole("button", { name: "Build wheel →" });
   await build.click();
   await expect(page.getByRole("alert")).toContainText("Could not save the source");
   await expect(page.locator("textarea")).toHaveValue(source);
-  await expect(page.getByRole("textbox", { name: "Model name" })).toHaveValue(modelName);
+  await expect(page.getByRole("textbox", { name: "Display name in history (optional)" })).toHaveValue(modelName);
   await page.reload();
   await build.click();
   await expect(page.getByRole("alert")).toContainText("Source saved");
@@ -548,6 +783,46 @@ test("Build retries reuse the submission ID and keep source and model name", asy
   expect(submitted.slice(0, 3)).toEqual(Array(3).fill(submitted[0]));
   expect(submitted[0]).toMatchObject({ source, modelName });
   expect(submitted[3].id).not.toBe(submitted[0].id);
+});
+
+test("a busy runner keeps the Build focus and preserves focus moved during retry", async ({ page }) => {
+  const secondResponse = Promise.withResolvers<void>();
+  let attempts = 0;
+  await page.route("**/api/terms/acceptance", route => route.fulfill({
+    json: { version: "draft-1", acceptedAt: null, required: false },
+  }));
+  await page.route("**/api/jobs", async route => {
+    if (++attempts === 2) await secondResponse.promise;
+    return route.fulfill({ status: 409, json: { error: "Conflict" } });
+  });
+  await page.goto("/#workspace");
+  const build = page.locator("button[form=build-settings]");
+  const alert = page.getByRole("alert");
+  await expect(build).toBeEnabled();
+  await build.press("Enter");
+  await expect(alert).toContainText("A build is already running");
+  await expect(build).toBeFocused();
+
+  try {
+    await build.press("Enter");
+    await expect(build).toBeDisabled();
+    await expect(build).toBeFocused();
+    const guide = page.getByRole("link", { name: "Coding guide", exact: true });
+    await guide.focus();
+    secondResponse.resolve();
+    await expect(alert).toContainText("A build is already running");
+    await expect(guide).toBeFocused();
+    expect(attempts).toBe(2);
+  } finally {
+    secondResponse.resolve();
+  }
+
+  const result = page.waitForResponse(response => response.url().endsWith("/api/jobs") && response.status() === 409);
+  await page.getByRole("textbox", { name: "Module name for import" }).press("Enter");
+  await result;
+  await expect(build).toBeEnabled();
+  await expect(build).toBeFocused();
+  expect(attempts).toBe(3);
 });
 
 test("Build and History explain a reserved NumPy name and a changed sign-in session", async ({ page }) => {
@@ -564,7 +839,7 @@ test("Build and History explain a reserved NumPy name and a changed sign-in sess
   await page.goto("/");
   await page.getByRole("button", { name: /Rust.*Wheel/ }).click();
   await page.getByRole("combobox", { name: "Load example" }).selectOption({ label: "NumPy example" });
-  const name = page.getByRole("textbox", { name: "Module name" });
+  const name = page.getByRole("textbox", { name: "Module name for import" });
   await page.getByRole("checkbox", { name: "I accept the Terms of Use" }).check();
   for (const [module, code, message] of [
     ["numpy", "module_dependency_conflict", "Choose a different module name"],
@@ -612,8 +887,8 @@ test("history refreshes after Build and opens or deletes a source revision", asy
   expect(opened).toBe(false);
   await item.getByRole("button", { name: "Open in editor" }).click();
   await expect(page.locator("textarea")).toHaveValue(source);
-  await expect(page.getByRole("textbox", { name: "Model name" })).toHaveValue(modelName);
-  await expect(page.getByRole("textbox", { name: "Module name" })).toHaveValue("inspection");
+  await expect(page.getByRole("textbox", { name: "Display name in history (optional)" })).toHaveValue(modelName);
+  await expect(page.getByRole("textbox", { name: "Module name for import" })).toHaveValue("inspection");
   await expect(item.getByRole("button", { name: "Delete", exact: true })).toBeHidden();
   await item.getByText("More actions", { exact: true }).click();
   const confirmation = page.waitForEvent("dialog");
@@ -654,8 +929,8 @@ test("a fresh Python tab lists saved Rust sources and opens them in Rust mode", 
   await expect(page.locator("textarea")).toBeFocused();
   await expect(page.getByRole("combobox", { name: "Library set" })).toHaveValue("rayon-v1");
   await expect(page.locator("textarea")).toHaveValue(source);
-  await expect(page.getByRole("textbox", { name: "Module name" })).toHaveValue(revision.name);
-  await expect(page.getByRole("textbox", { name: "Model name" })).toHaveValue(revision.modelName);
+  await expect(page.getByRole("textbox", { name: "Module name for import" })).toHaveValue(revision.name);
+  await expect(page.getByRole("textbox", { name: "Display name in history (optional)" })).toHaveValue(revision.modelName);
   await page.reload();
   await expect(page.locator("textarea")).toHaveValue(source);
   await page.getByRole("checkbox", { name: "I accept the Terms of Use" }).check();
@@ -699,7 +974,7 @@ test("history distinguishes two versions of a module and restores the selected v
   await open.click();
   await expect(page.getByRole("button", { name: /Rust.*Wheel/ })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("combobox", { name: "Library set" })).toHaveValue("csv-v1");
-  await expect(page.getByRole("textbox", { name: "Module name" })).toHaveValue(name);
+  await expect(page.getByRole("textbox", { name: "Module name for import" })).toHaveValue(name);
   await expect(page.getByRole("textbox", { name: "Wheel version" })).toHaveValue("1.4.0");
   await expect(page.locator(".toolbar")).toContainText("inspection_saved.rs");
   await expect(page.locator("textarea")).toHaveValue(source);
@@ -811,7 +1086,7 @@ test("the NumPy example builds with its library set and shows the offline pip co
 
 test("custom wheel version and model name survive reload in the local editor", async ({ page }) => {
   await page.goto("/");
-  const model = page.getByRole("textbox", { name: "Model name" });
+  const model = page.getByRole("textbox", { name: "Display name in history (optional)" });
   const version = page.getByRole("textbox", { name: "Wheel version" });
   await expect(version).toHaveValue("0.1.0");
   await model.fill("QA");
@@ -855,7 +1130,7 @@ test("the CSV example builds and can be rebuilt from its saved revision", async 
   await expect(libraries).toHaveValue("csv-v1");
   await expect(page.locator("textarea")).toHaveValue(/totals_by_category/);
   await expect(page.locator(".guide-preview")).toContainText("returns integer totals by category");
-  await page.getByRole("textbox", { name: "Model name" }).fill(modelName);
+  await page.getByRole("textbox", { name: "Display name in history (optional)" }).fill(modelName);
   await page.getByRole("checkbox", { name: "I accept the Terms of Use" }).check();
   const build = page.getByRole("button", { name: "Build wheel →" });
   await build.click();
@@ -920,7 +1195,7 @@ test("a damaged stored field leaves the editor and valid draft settings usable",
   })));
   await page.goto("/");
   await expect(page.locator("textarea")).toHaveValue(/^def count_defects/);
-  await expect(page.getByRole("textbox", { name: "Model name" })).toHaveValue("Inspection");
+  await expect(page.getByRole("textbox", { name: "Display name in history (optional)" })).toHaveValue("Inspection");
   await expect(page.getByRole("textbox", { name: "Wheel version" })).toHaveValue("2.4.0");
   await expect(page.getByRole("button", { name: "Restore draft" })).toHaveCount(0);
 });
@@ -1094,6 +1369,33 @@ for (const width of [390, 1280]) {
       await expect(page.locator("#rust-libraries h2")).toBeInViewport();
       expect(await fits()).toBe(true);
     }
+  });
+}
+
+for (const width of [360, 1280]) {
+  test(`the Python function preview fits and matches the import command at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.route("**/api/terms/acceptance", route => route.fulfill({
+      json: { version: "draft-1", acceptedAt: null, required: false },
+    }));
+    const job = {
+      module: "inspection_native", status: "ready", filename: "inspection_native-0.1.0-cp310-abi3-win_amd64.whl",
+    };
+    await page.route("**/api/jobs", route => route.fulfill({
+      status: 202, json: { ...job, id: route.request().postDataJSON().id },
+    }));
+    await page.route("**/api/jobs/*", route => route.fulfill({ json: job }));
+
+    await page.goto("/#workspace");
+    if (width === 360) await page.locator(".language").selectOption("th");
+    const preview = page.locator(".guide-preview pre");
+    await expect(preview).toContainText("scores = [0.1, 0.85, 0.9]");
+    await expect(preview).toContainText("cutoff = 0.8");
+    await expect.poll(() => preview.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+    const statements = (await preview.innerText()).split("\n");
+    await page.locator("button[form=build-settings]").click();
+    const command = page.locator(".build-steps .copy-command code").filter({ hasText: /^python -c / });
+    await expect(command).toHaveText(`python -c "${statements.join("; ")}"`);
   });
 }
 

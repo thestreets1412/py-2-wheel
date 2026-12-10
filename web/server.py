@@ -31,6 +31,7 @@ from supabase_account import RevisionBudgetError, SourceRevisionConflict, Supaba
 from workspace import DAY, GuestLimit, JobConflict, RunnerBusy, Workspace
 
 ASSETS = Path(__file__).resolve().parent / "dist"
+SAMPLE_DOWNLOAD_NAMES = {"inventory_sample.csv", "check_csv.py", "csv_preflight.rs"}
 TARGET = f"CPython {WHEEL_PYTHON_MIN}+ (GIL) · {sysconfig.get_platform()} · abi3"
 SOURCE_LANGUAGES = ("python", "rust")
 TERMS_VERSION = Path(__file__).with_name("terms-version.txt").read_text(encoding="utf-8").strip()
@@ -196,6 +197,11 @@ def create_app(store, port, public_host=None):
 
     @app.get("/assets/<name>")
     def asset(name):
+        # Vite appends a content hash to imported asset URLs. The sample commands use the original names.
+        path = Path(name)
+        download_name = path.stem.split("-", 1)[0] + path.suffix
+        if download_name in SAMPLE_DOWNLOAD_NAMES:
+            return send_from_directory(ASSETS / "assets", name, as_attachment=True, download_name=download_name)
         return send_from_directory(ASSETS / "assets", name)
 
     @app.get("/sample-wheels/<filename>")
@@ -222,7 +228,7 @@ def create_app(store, port, public_host=None):
         return hmac.new(store.secret.encode(), f"terms:{g.owner}".encode(), hashlib.sha256).hexdigest()
 
     def requires_terms():
-        return not public_host or not TERMS_VERSION.startswith("draft-")
+        return not TERMS_VERSION.startswith("draft-")
 
     @app.route("/api/terms/acceptance", methods=["GET", "POST"])
     def terms_acceptance():

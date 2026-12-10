@@ -18,6 +18,8 @@ from workspace import DAY, Workspace
 
 BASE = "http://localhost:8766"
 SOURCE = "def square(x: int) -> int:\n    return x * x"
+ACTIVE_TERMS_VERSION = "v1"
+DRAFT_TERMS_VERSION = "draft-1"
 
 
 def body():
@@ -36,6 +38,7 @@ def accept_terms(client, **kwargs):
 
 @pytest.fixture
 def site(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "TERMS_VERSION", ACTIVE_TERMS_VERSION)
     for name in ("GOOGLE", "GITHUB"):
         monkeypatch.setenv(f"PY2WHEEL_{name}_CLIENT_ID", name)
         monkeypatch.setenv(f"PY2WHEEL_{name}_CLIENT_SECRET", "fixture-secret")
@@ -221,6 +224,27 @@ def test_public_guest_can_only_download_sample_wheel(site, monkeypatch, worker_i
     pool.submit.assert_not_called()
 
 
+@pytest.mark.parametrize(("asset_name", "download_name"), [
+    ("inventory_sample-Ab-CD_e0.csv", "inventory_sample.csv"),
+    ("check_csv-Ab-CD_e0.py", "check_csv.py"),
+    ("csv_preflight-Ab-CD_e0.rs", "csv_preflight.rs"),
+    ("index-Ab-CD_e0.js", None),
+    ("check_csv-Ab-CD_e0.js", None),
+])
+def test_asset_download_uses_stable_names_for_sample_companions(site, tmp_path, monkeypatch, asset_name, download_name):
+    _, app, _ = site
+    assets = tmp_path / "assets"
+    assets.mkdir()
+    (assets / asset_name).write_bytes(b"sample contents")
+    monkeypatch.setattr(server, "ASSETS", tmp_path)
+
+    response = app.test_client().get(f"/assets/{asset_name}")
+    assert response.status_code == 200 and response.data == b"sample contents"
+    assert response.headers.get("Set-Cookie") is None
+    disposition = f"attachment; filename={download_name}" if download_name else f"inline; filename={asset_name}"
+    assert response.headers["Content-Disposition"] == disposition
+
+
 def test_public_terms_draft_does_not_require_or_record_acceptance(site, monkeypatch):
     store, _, _ = site
     monkeypatch.setattr(server, "TERMS_VERSION", "draft-test")
@@ -254,6 +278,31 @@ def test_public_terms_draft_does_not_require_or_record_acceptance(site, monkeypa
     build = dict(body(), source=sample)
     del build["termsVersion"]
     assert client.post("/api/jobs", json=build, **public_request).status_code == 202
+    with store.db() as db:
+        assert db.execute("SELECT count(*) FROM terms_acceptances").fetchone()[0] == 0
+
+
+def test_local_terms_draft_is_readable_and_builds_without_acceptance(site, monkeypatch):
+    store, app, pool = site
+    monkeypatch.setattr(server, "TERMS_VERSION", DRAFT_TERMS_VERSION)
+    monkeypatch.setattr(server, "ASSETS", server.Path(server.__file__).resolve().parent)
+    client = app.test_client()
+
+    for suffix, draft_notice in (("", "Draft for review"), ("th/", "ร่างสำหรับตรวจทาน")):
+        page = client.get(f"/terms/{suffix}", follow_redirects=True)
+        assert page.status_code == 200
+        assert page.request.path == f"/terms/{DRAFT_TERMS_VERSION}/{suffix}"
+        assert draft_notice in page.get_data(as_text=True)
+
+    status = client.get(TERMS_API)
+    assert status.status_code == 200
+    assert status.json == {"version": DRAFT_TERMS_VERSION, "acceptedAt": None, "required": False}
+    acceptance = client.post(TERMS_API, json={"version": DRAFT_TERMS_VERSION})
+    assert acceptance.status_code == 409 and acceptance.json == {"error": "terms_not_active"}
+    build = body()
+    del build["termsVersion"]
+    assert client.post("/api/jobs", json=build).status_code == 202
+    pool.submit.assert_called_once()
     with store.db() as db:
         assert db.execute("SELECT count(*) FROM terms_acceptances").fetchone()[0] == 0
 
@@ -544,8 +593,9 @@ def test_terms_are_versioned_idempotent_and_checked_before_guest_quota(site, mon
     assert client.get(TERMS_API).json == first
     assert app.test_client().get(TERMS_API).json["acceptedAt"] is None
 
-    monkeypatch.setattr(server, "TERMS_VERSION", "draft-test-next")
-    assert client.get(TERMS_API).json == {"version": "draft-test-next", "acceptedAt": None}
+    next_version = "v2"
+    monkeypatch.setattr(server, "TERMS_VERSION", next_version)
+    assert client.get(TERMS_API).json == {"version": next_version, "acceptedAt": None}
     assert client.post("/api/jobs", json=dict(body(), termsVersion=old_version)).json["error"] == "terms_required"
     assert client.post("/api/jobs", json=body()).json["error"] == "terms_required"
     second = accept_terms(client)
@@ -554,7 +604,7 @@ def test_terms_are_versioned_idempotent_and_checked_before_guest_quota(site, mon
     with store.db() as db:
         assert db.execute("SELECT count(*) FROM guest_claims").fetchone()[0] == 0
         assert {tuple(row) for row in db.execute("SELECT version,accepted_at FROM terms_acceptances")} == {
-            (old_version, first["acceptedAt"]), ("draft-test-next", second["acceptedAt"]),
+            (old_version, first["acceptedAt"]), (next_version, second["acceptedAt"]),
         }
     assert not pool.submit.called
     assert client.post("/api/jobs", json=body()).status_code == 202

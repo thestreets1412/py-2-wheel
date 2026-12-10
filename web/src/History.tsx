@@ -24,7 +24,9 @@ const labels = {
   th: {
     title: "ประวัติส่วนตัว",
     guest: "ล็อกอินเพื่อบันทึก source และเปิดใช้ครั้งต่อไป",
-    setup: "ยังไม่ได้ตั้งค่าการเข้าสู่ระบบด้วย GitHub",
+    unavailable: "ประวัติบัญชียังใช้ไม่ได้บนเครื่องนี้",
+    editor: "เปิดตัวแก้ไขโค้ด",
+    saveLocally: "แล้วคัดลอกโค้ดไปบันทึกเป็นไฟล์ในเครื่องก่อนปิดแท็บ",
     github: "เข้าสู่ระบบด้วย GitHub",
     logout: "ออกจากระบบ",
     save: "บันทึกเป็นรุ่นใหม่",
@@ -32,7 +34,7 @@ const labels = {
     version: "เวอร์ชัน",
     actions: "ตัวเลือกเพิ่มเติม",
     remove: "ลบ",
-    confirm: (name: string, version: string) => `ลบ ${name} เวอร์ชัน ${version} จากประวัติ?`,
+    confirm: (name: string, version: string, detail: string) => `ลบ ${name} เวอร์ชัน ${version}${detail ? ` (${detail})` : ""} จากประวัติ?`,
     empty: "ยังไม่มี source ที่บันทึกไว้",
     failed: "ทำรายการไม่สำเร็จ กรุณาลองใหม่",
     loginFailed: "เข้าสู่ระบบไม่สำเร็จ กรุณาลองอีกครั้ง",
@@ -42,7 +44,9 @@ const labels = {
   en: {
     title: "Private history",
     guest: "Sign in to save and reopen your source.",
-    setup: "GitHub sign-in is not configured.",
+    unavailable: "Account history is unavailable on this machine.",
+    editor: "Open the editor",
+    saveLocally: "and copy your source into a local file before closing this tab.",
     github: "Sign in with GitHub",
     logout: "Sign out",
     save: "Save new revision",
@@ -50,7 +54,7 @@ const labels = {
     version: "Version",
     actions: "More actions",
     remove: "Delete",
-    confirm: (name: string, version: string) => `Delete ${name} version ${version} from history?`,
+    confirm: (name: string, version: string, detail: string) => `Delete ${name} version ${version}${detail ? ` (${detail})` : ""} from history?`,
     empty: "No saved revisions yet.",
     failed: "Request failed. Please try again.",
     loginFailed: "Sign-in failed. Please try again.",
@@ -103,6 +107,7 @@ export function History({
     editorVersion.current += 1;
   }, [draft, busy]);
   const [failure, setFailure] = useState<"failed" | "sessionChanged" | "moduleDependencyConflict" | "revisionRate" | "revisionFull" | null>(null);
+  const githubSignIn = account.providers.includes("github");
   const loginFailed =
     new URLSearchParams(location.search).get("login") === "failed";
   useEffect(() => {
@@ -145,7 +150,7 @@ export function History({
   return (
     <section id="private-history" className="history" aria-label={t.title}>
       <h2>{t.title}</h2>
-      {loginFailed && <p role="alert">{t.loginFailed}</p>}
+      {loginFailed && (account.user || githubSignIn) && <p role="alert">{t.loginFailed}</p>}
       {failure && <p role="alert">{failure === "failed" ? t.failed : copy[language].notices[failure]}</p>}
       {listFailed && <p role="alert">{t.failed}{" "}
         <button type="button" onClick={() => setHistoryVersion(version => version + 1)}>
@@ -196,23 +201,24 @@ export function History({
                 const version = entry.wheelVersion ?? "0.1.0";
                 const librarySet = entry.librarySet ?? CORE_LIBRARY_SET;
                 const created = new Date(entry.createdAt ?? (entry.created ?? NaN) * 1000);
+                const createdLabel = Number.isFinite(created.getTime())
+                  ? created.toLocaleString(language, { dateStyle: "medium", timeStyle: "short" }) : "";
+                const detail = entry.modelName && entry.modelName !== entry.name ? entry.modelName : entry.file;
                 const titleId = "revision-" + entry.id;
+                const description = [titleId, detail && titleId + "-detail", createdLabel && titleId + "-date"].filter(Boolean).join(" ");
                 return (
                   <li className="history-revision" key={entry.id}>
                     <div id={titleId} className="history-revision-title">
                       <h3><bdi>{entry.name}</bdi></h3>
                       <span>{t.version} <bdi>{version}</bdi></span>
                     </div>
-                    {entry.modelName && entry.modelName !== entry.name
-                      ? <p className="history-revision-meta"><bdi>{entry.modelName}</bdi></p>
-                      : entry.file && <p className="history-revision-meta"><bdi>{entry.file}</bdi></p>}
+                    {detail && <p id={titleId + "-detail"} className="history-revision-meta"><bdi>{detail}</bdi></p>}
                     <p className="history-revision-meta">
                       {entry.language === "rust" ? "Rust" : "Python"} · {libraryNames[librarySet] ?? librarySet}
                     </p>
-                    {Number.isFinite(created.getTime()) &&
-                      <time dateTime={created.toISOString()}>{created.toLocaleString(language, { dateStyle: "medium", timeStyle: "short" })}</time>}
+                    {createdLabel && <time id={titleId + "-date"} dateTime={created.toISOString()}>{createdLabel}</time>}
                     <div className="history-revision-actions">
-                      <button type="button" className="history-open" aria-describedby={titleId} disabled={busy || pending}
+                      <button type="button" className="history-open" aria-describedby={description} disabled={busy || pending}
                         onClick={() => run(async () => {
                           const versionAtClick = editorVersion.current;
                           const r = await api("/api/history/" + entry.id);
@@ -231,9 +237,9 @@ export function History({
                       </button>
                       <details>
                         <summary>{t.actions}</summary>
-                        <button type="button" className="history-remove" aria-describedby={titleId} disabled={pending}
+                        <button type="button" className="history-remove" aria-describedby={description} disabled={pending}
                           onClick={() => {
-                            if (confirm(t.confirm(entry.name, version)))
+                            if (confirm(t.confirm(entry.name, version, [detail, createdLabel].filter(Boolean).join(" · "))))
                               run(async () => {
                                 await api("/api/history/" + entry.id, "DELETE", {});
                                 setEntries(items => items.filter(x => x.id !== entry.id));
@@ -256,18 +262,20 @@ export function History({
           </>
         ) : (
           <div className="history-sign-in">
-            <p>{t.guest}</p>
             {/* Google sign-in is paused.
                 {account.providers.includes("google") && <a href="/auth/google">Google</a>}
             */}
-            {account.providers.includes("github") ? (
-              <a className="history-sign-in-action" href="/auth/github">
-                {t.github}<span aria-hidden="true">→</span>
-              </a>
+            {githubSignIn ? (
+              <>
+                <p>{t.guest}</p>
+                <a className="history-sign-in-action" href="/auth/github">
+                  {t.github}<span aria-hidden="true">→</span>
+                </a>
+              </>
             ) : (
               <>
-                <button type="button" className="history-sign-in-action" disabled>{t.github}</button>
-                <small>{t.setup}</small>
+                <p><strong>{t.unavailable}</strong></p>
+                <p><a href="#source-code">{t.editor}</a>{" "}{t.saveLocally}</p>
               </>
             )}
           </div>

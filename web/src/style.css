@@ -8,7 +8,7 @@
   --edge: #40464e;
   --muted: #b2bac2;
   --ice: #b9deb6;
-  --control-edge: #606872;
+  --control-edge: #68727d;
   --soft: #292e34;
   --field: #14171b;
   --selected: #d7fc5b;
@@ -25,6 +25,7 @@
   --literal: #9ad6f5;
   --string: #d0e994;
   --comment: #9ca5b3;
+  --editor-selection: #90b4ff36;
   --caret: #d7fc5b;
   --acid: #d7fc5b;
   --mono: Consolas, "Courier New", monospace;
@@ -40,7 +41,7 @@
   --edge: #cccfc5;
   --muted: #525e55;
   --ice: #315a43;
-  --control-edge: #9aa69b;
+  --control-edge: #7a877c;
   --soft: #e9ede4;
   --field: #ffffff;
   --selected: #263d30;
@@ -57,6 +58,7 @@
   --literal: #105f83;
   --string: #406525;
   --comment: #59655d;
+  --editor-selection: #3978ad24;
   --caret: #315a43;
 }
 * {
@@ -145,8 +147,13 @@ main,
   display: inline-flex;
   align-items: center;
   gap: 10px;
+  color: inherit;
   font: 750 25px/1 "Segoe UI", sans-serif;
   letter-spacing: -1.5px;
+  text-decoration: none;
+}
+.brand:hover {
+  text-decoration: underline;
 }
 .wheel-mark {
   position: relative;
@@ -194,6 +201,9 @@ a {
   text-underline-offset: 4px;
 }
 .top nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
   font-size: 14px;
   text-decoration: none;
   color: var(--muted);
@@ -208,7 +218,7 @@ a {
 .language {
   min-height: 40px;
   padding: 4px 9px;
-  border: 1px solid var(--edge);
+  border: 1px solid var(--control-edge);
   border-radius: 6px;
   background: var(--panel);
   color: inherit;
@@ -376,6 +386,7 @@ h1 em {
 }
 #workspace,
 #build-example,
+#source-code,
 #build-settings,
 #build-result,
 #guide,
@@ -412,24 +423,33 @@ h1 em {
   margin: 0 0 12px;
   color: var(--ice);
 }
-.build-action {
-  display: flex;
-  flex-wrap: wrap;
+.review-source {
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px 20px;
+  min-height: 24px;
+  margin-bottom: 10px;
+  font-size: 14px;
+}
+.build-action {
   margin-bottom: 16px;
   padding: 14px;
   border: 1px solid var(--edge);
   border-radius: 8px;
   background: var(--field);
 }
-.build-action > div {
+.build-submit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+  margin-top: 12px;
+}
+.build-submit p {
   flex: 1 1 240px;
   min-width: 0;
 }
-.build-action > .primary {
-  align-self: flex-end;
+.build-submit > .primary {
+  margin-inline-start: auto;
 }
 .build-target,
 .build-action p,
@@ -437,11 +457,14 @@ h1 em {
   font-size: 14px;
 }
 .build-target,
-.build-action p {
+.build-action p:not([role="alert"]) {
   color: var(--muted);
 }
 .build-action p {
   margin: 6px 0;
+}
+.build-submit p {
+  margin: 0;
 }
 .build-terms {
   margin-top: 12px;
@@ -456,6 +479,9 @@ h1 em {
   gap: 8px;
   font-size: 14px;
   cursor: pointer;
+}
+.terms-confirmation:has(input[aria-disabled="true"]) {
+  cursor: default;
 }
 .terms-confirmation input[type="checkbox"] {
   width: 18px;
@@ -511,6 +537,12 @@ button:hover {
 }
 button:disabled {
   opacity: 0.6;
+  cursor: wait;
+}
+.build-submit > button[aria-disabled="true"] {
+  border-color: var(--control-edge);
+  background: var(--soft);
+  color: var(--muted);
   cursor: wait;
 }
 .editor {
@@ -599,7 +631,7 @@ button:disabled {
   outline-offset: -3px;
 }
 .code textarea::selection {
-  background: #90b4ff55;
+  background: var(--editor-selection);
 }
 .editor-resize {
   display: grid;
@@ -677,9 +709,9 @@ button:disabled {
   width: 100%;
   height: 12px;
   appearance: none;
-  border: 1px solid var(--edge);
+  border: 1px solid var(--control-edge);
   background: var(--editor);
-  accent-color: var(--acid);
+  accent-color: var(--selected);
 }
 .build-progress progress::-webkit-progress-bar {
   background: var(--editor);
@@ -687,12 +719,12 @@ button:disabled {
 .build-progress progress::-webkit-progress-value {
   background: repeating-linear-gradient(
     90deg,
-    var(--acid) 0 8px,
-    #394421 8px 10px
+    var(--selected) 0 8px,
+    var(--control-edge) 8px 10px
   );
 }
 .build-progress progress::-moz-progress-bar {
-  background: var(--acid);
+  background: var(--selected);
 }
 code {
   font: 0.94em var(--mono);
@@ -700,14 +732,27 @@ code {
   background: var(--soft);
   padding: 1px 4px;
 }
-form {
-  display: flex;
+#build-settings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
   gap: 14px;
-  align-items: end;
-  flex-wrap: wrap;
   margin-top: 16px;
   border-top: 1px solid var(--edge);
   padding: 16px 0;
+}
+.build-setting {
+  display: grid;
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  row-gap: 5px;
+}
+.build-setting label {
+  min-width: 0;
+}
+#build-model-name-hint {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
 }
 label {
   display: grid;
@@ -729,6 +774,10 @@ output {
   color: var(--text);
   font: 14px/22px var(--mono);
 }
+#build-settings input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
 output {
   border-color: var(--edge);
   background: var(--soft);
@@ -745,7 +794,7 @@ output {
   min-height: 40px;
   padding: 8px 20px;
 }
-.primary:hover,
+.primary:hover:not(:disabled, [aria-disabled="true"]),
 .download:hover {
   background: #e6ff98;
   border-color: #edffbd;
@@ -958,13 +1007,6 @@ aside p {
 }
 .history-sign-in-action:hover:not(:disabled) {
   border-color: var(--on-selected);
-}
-.history .history-sign-in-action:disabled {
-  border-color: var(--edge);
-  background: var(--soft);
-  color: var(--muted);
-  opacity: 1;
-  cursor: default;
 }
 .loop-example {
   color: var(--editor-text);
@@ -1191,9 +1233,8 @@ button, .primary, .language { min-height: 44px; }
     font-size: 13px;
     padding: 0 8px;
   }
-  form {
+  #build-settings {
     gap: 10px;
-    align-items: start;
   }
   output {
     font-size: 13px;

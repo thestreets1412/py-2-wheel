@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type RefObject } from "react";
 import { createRoot } from "react-dom/client";
 import { copy, type Language, type Notice, type SourceLanguage as Mode } from "./copy";
 import { indent } from "./indent";
@@ -193,9 +193,9 @@ function App({ account = { user: null, providers: [] }, accountUnavailable = fal
   const [termsRefresh, setTermsRefresh] = useState(0);
   const [confirmingTerms, setConfirmingTerms] = useState(false);
   const [termsError, setTermsError] = useState<"termsSaveFailed" | "sessionChanged" | "termsRequired" | null>(null);
-  function refreshTerms() {
+  function refreshTerms(reason?: "termsRequired") {
     setTerms(undefined);
-    setTermsError(null);
+    setTermsError(reason ?? null);
     setTermsRefresh(current => current + 1);
   }
   useEffect(() => {
@@ -224,8 +224,7 @@ function App({ account = { user: null, providers: [] }, accountUnavailable = fal
         if (error === "terms_not_active") {
           refreshTerms();
         } else if (error === "terms_required") {
-          refreshTerms();
-          setTermsError("termsRequired");
+          refreshTerms("termsRequired");
         }
         else {
           setTerms(null);
@@ -243,6 +242,7 @@ function App({ account = { user: null, providers: [] }, accountUnavailable = fal
   const [sending, setSending] = useState(false);
   const [editorHeight, setEditorHeight] = useState(320);
   const navbar = useRef<HTMLElement>(null);
+  const landingTitle = useRef<HTMLHeadingElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const focusReopenedDraft = useRef(false);
   useLayoutEffect(() => {
@@ -305,9 +305,16 @@ function App({ account = { user: null, providers: [] }, accountUnavailable = fal
   return (<>
       <header ref={navbar}>
         <div className="top">
-          <strong className="brand">
+          <a className="brand" href="/" aria-label={language === "th" ? "rustpy2wheel – หน้าแรก" : "rustpy2wheel – Home"}
+            onClick={event => {
+              if (!landingTitle.current || downloadOnly || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+              event.preventDefault();
+              if (location.href !== event.currentTarget.href) history.pushState(null, "", event.currentTarget.href);
+              landingTitle.current.focus({ preventScroll: true });
+              window.scrollTo(0, 0);
+            }}>
             <span className="wheel-mark" aria-hidden="true" /> rustpy2wheel
-          </strong>
+          </a>
           <nav aria-label={text.navigation}>
             <a href="/#workspace" aria-current={guidePage ? undefined : "page"}>{text.workspace}</a>
             <a href={"?page=guide&mode=" + mode} aria-current={guidePage ? "page" : undefined}>{text.guideTitle}</a>
@@ -335,7 +342,7 @@ function App({ account = { user: null, providers: [] }, accountUnavailable = fal
       <main>
         {guidePage ? <h1 className="guide-heading">{text.guideTitle}</h1> : <section className="intro">
           <div className="intro-copy">
-            <h1>{text.introTitle} <em>Windows x64</em></h1>
+            <h1 ref={landingTitle} tabIndex={-1}>{text.introTitle} <em>Windows x64</em></h1>
             <p>{downloadOnly
               ? (language === "th" ? "ดาวน์โหลด wheel ตัวอย่างแล้วลองใช้กับ Python บนเครื่องของคุณ" : "Download a sample wheel and run it with Python on your own machine.")
               : text.tagline}</p>
@@ -377,8 +384,9 @@ function App({ account = { user: null, providers: [] }, accountUnavailable = fal
           <p>I built rustpy2wheel to make wheels for Windows PCs where users lack permission to install Rust.</p>
         </div>
         <div className="footer-links">
-          <a href="/terms/">Terms of Use</a>
-          <a href="/terms/th/" lang="th">ข้อกำหนดการใช้งาน</a>
+          <a href={language === "th" ? "/terms/th/" : "/terms/"} lang={language}>
+            {language === "th" ? "ข้อกำหนดการใช้งาน" : "Terms of Use"}
+          </a>
           <a className="repository-link" href={repositoryUrl}>
             GitHub repository <span aria-hidden="true">↗</span>
           </a>
@@ -506,7 +514,7 @@ function SampleCommunity({ language }: { language: Language }) {
 function Workspace({ account, mode, language, sending, setSending, terms, confirmTerms, confirmingTerms, termsError, refreshTerms, editor, editorHeight, setEditorHeight, openInMode }: {
   account: Account; mode: Mode; language: Language; sending: boolean; setSending: (value: boolean) => void;
   terms: TermsStatus | null | undefined; confirmTerms: () => void; confirmingTerms: boolean;
-  termsError: "termsSaveFailed" | "sessionChanged" | "termsRequired" | null; refreshTerms: () => void;
+  termsError: "termsSaveFailed" | "sessionChanged" | "termsRequired" | null; refreshTerms: (reason?: "termsRequired") => void;
   editor: RefObject<HTMLTextAreaElement | null>;
   editorHeight: number; setEditorHeight: (value: number) => void;
   openInMode: (draft: HistoryDraft, mode: Mode) => void;
@@ -526,25 +534,30 @@ function Workspace({ account, mode, language, sending, setSending, terms, confir
   const seed = rust ? rustInitial : initial;
   const classSeed = classExample(mode);
   const th = language === "th";
-  const examples: [label: string, draft: typeof initial, description: string, call: string][] = [
+  const examples: [label: string, draft: typeof initial, description: string, statements: string[]][] = [
     [text.functionExample, seed, rust
       ? (th ? "รับจำนวนเต็มสองตัวและคืนผลบวก" : "Takes two integers and returns their sum.")
       : (th ? "รับรายการคะแนนและเกณฑ์ แล้วคืนจำนวนคะแนนที่ถึงเกณฑ์" : "Takes a list of scores and a cutoff, and returns the number of scores that meet it."),
-    rust ? "print(native.add(2, 3))" : "print(native.count_defects([0.1, 0.85, 0.9, 0.2, 0.95], 0.8))"],
+    rust ? ["print(native.add(2, 3))"] : [
+      "scores = [0.1, 0.85, 0.9]",
+      "cutoff = 0.8",
+      "count = native.count_defects",
+      "print(count(scores, cutoff))",
+    ]],
     [text.classExample, classSeed,
       th ? "สร้าง Inspector พร้อมเกณฑ์ แล้วใช้ตรวจว่าคะแนนถึงเกณฑ์หรือไม่" : "Creates an Inspector with a cutoff and returns whether a score meets it.",
-      "print(native.Inspector(0.8).is_defect(0.9))"],
+      ["print(native.Inspector(0.8).is_defect(0.9))"]],
   ];
   if (rust) examples.push(
     [base.rust.rayonExample, rayonExample,
       th ? "รับข้อความและคำค้น แล้วคืนจำนวนบรรทัดที่มีคำค้น โดยใช้ Rayon" : "Takes text and a search string, then counts matching lines in parallel with Rayon.",
-      "print(native.count_matching_lines('ok\\nerror\\nerror', 'error'))"],
+      ["print(native.count_matching_lines('ok\\nerror\\nerror', 'error'))"]],
     [base.rust.numpyExample, numpyExample,
       th ? "รับอาร์เรย์ NumPy ชนิด float64 หนึ่งมิติและคืนผลรวม" : "Takes a one-dimensional NumPy float64 array and returns its sum.",
-      "import numpy as np; print(native.sum_array(np.array([1.0, 2.0, 3.0])))"],
+      ["import numpy as np", "print(native.sum_array(np.array([1.0, 2.0, 3.0])))"]],
     [base.rust.csvExample, csvExample,
       th ? "รับข้อความ CSV ที่มีคอลัมน์ category และ amount แล้วคืนยอดจำนวนเต็มแยกตามหมวดหมู่" : "Takes CSV text with category and amount columns, then returns integer totals by category.",
-      "print(native.totals_by_category('category,amount\\nParts,5\\nParts,7'))"],
+      ["print(native.totals_by_category('category,amount\\nParts,5\\nParts,7'))"]],
   );
   const storageKey = draftKey(mode);
   const [draft, setDraft] = useState(() => restore(readDraft(storageKey), seed));
@@ -581,7 +594,14 @@ function Workspace({ account, mode, language, sending, setSending, terms, confir
   ).test(error))?.[2];
   const hasComprehensionError = !rust && /GeneratorExp|ListComp|SetComp|DictComp/.test(error);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const fileNotice = notice === "invalidFile" || notice === "unreadableFile" ? notice : null;
+  const termsLocked = confirmingTerms || terms?.acceptedAt != null;
+  const [unacceptedTermsVersion, setUnacceptedTermsVersion] = useState<string | null>(null);
+  const termsFeedback = terms?.acceptedAt === null && !confirmingTerms
+    ? unacceptedTermsVersion === terms.version ? "termsRequired" : termsError
+    : null;
   const [buildHistoryVersion, setBuildHistoryVersion] = useState(0);
+  const buildButton = useRef<HTMLButtonElement>(null);
   const leaveEditor = useRef(false);
   const numbers = useRef<HTMLPreElement>(null);
   const ink = useRef<HTMLPreElement>(null);
@@ -613,6 +633,12 @@ function Workspace({ account, mode, language, sending, setSending, terms, confir
     };
   }, []);
   const upload = useRef<HTMLInputElement>(null);
+  const pendingFile = useRef<File | null>(null);
+  const [readingFile, setReadingFile] = useState(false);
+  function trackFileRead(file: File | null) {
+    pendingFile.current = file;
+    setReadingFile(file !== null);
+  }
   const busy =
     sending ||
     (!!draft.jobId && (!job || !["failed", "ready"].includes(job.status)));
@@ -700,26 +726,61 @@ function Workspace({ account, mode, language, sending, setSending, terms, confir
     return () => clearTimeout(timer);
   }, [job]);
   function edit(fields: Partial<typeof initial>) {
+    // An unfinished file read must not overwrite a newer edit.
+    trackFileRead(null);
     setDraft((d) => ({ ...d, ...fields, jobId: "", retryId: "" }));
     setJob(null);
     setNotice(null);
   }
+  function replaceDraft(fields: Partial<typeof initial>, reason: "example" | "file") {
+    const isExample = examples.some(([, item]) =>
+      item.source === draft.source && item.file === draft.file && item.name === draft.name
+      && item.librarySet === draft.librarySet && item.wheelVersion === draft.wheelVersion && item.modelName === draft.modelName);
+    // Keep the user's draft when the intervening example was left as-is.
+    if (!isExample || (reason === "file" && !beforeSample)) setBeforeSample(draft);
+    edit(fields);
+  }
+
   function useExample(next: typeof initial) {
     if (draft.source === next.source && draft.file === next.file && draft.name === next.name
         && draft.librarySet === next.librarySet) return;
-    const isExample = (rust ? [seed, classSeed, rayonExample, numpyExample, csvExample] : [seed, classSeed]).some(item =>
-      item.source === draft.source && item.file === draft.file && item.name === draft.name
-      && item.librarySet === draft.librarySet && item.wheelVersion === draft.wheelVersion && item.modelName === draft.modelName);
-    if (!isExample) setBeforeSample(draft);
-    edit(next);
+    replaceDraft(next, "example");
   }
-  async function submit() {
-    if (busy || !supported || exampleRequired || trialUnavailable || !terms
+
+  async function openFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (!file || busy) return;
+    if (file.size > 192 * 1024 || !file.name.toLowerCase().endsWith(rust ? ".rs" : ".py")) {
+      trackFileRead(null);
+      setNotice("invalidFile");
+      return;
+    }
+    trackFileRead(file);
+    if (fileNotice) setNotice(null);
+    try {
+      const source = await file.text();
+      if (pendingFile.current !== file) return;
+      if (source === draft.source && file.name === draft.file) {
+        trackFileRead(null);
+        return;
+      }
+      replaceDraft({ source, file: file.name }, "file");
+    } catch {
+      if (pendingFile.current === file) {
+        trackFileRead(null);
+        setNotice("unreadableFile");
+      }
+    }
+  }
+  async function submit(fromSettings: boolean) {
+    if (busy || pendingFile.current || !supported || exampleRequired || trialUnavailable || !terms
         || (terms.required !== false && terms.acceptedAt === null)) return;
     if (!draft.source.trim()) {
       setNotice("emptySource");
       return;
     }
+    if (fromSettings) buildButton.current?.focus();
     setSending(true);
     setNotice(null);
     const id = draft.retryId || crypto.randomUUID().replaceAll("-", "");
@@ -739,9 +800,11 @@ function Workspace({ account, mode, language, sending, setSending, terms, confir
         if ((r.status === 429 && error === "Too Many Requests") || error === "runner_busy_source_saved") setBuildHistoryVersion(version => version + 1);
         if (r.status >= 500 && !retry && error !== "guest_unavailable") throw Error();
         setDraft((d) => ({ ...d, jobId: "", retryId: retry ? id : "" }));
-        if (error === "terms_required") refreshTerms();
+        if (error === "terms_required") {
+          refreshTerms("termsRequired");
+          return;
+        }
         const notice = ({
-          terms_required: "termsRequired",
           source_save_failed: "sourceSaveFailed",
           runner_busy_source_saved: "runnerBusySourceSaved",
           revision_rate_limit: "revisionRate",
@@ -802,6 +865,7 @@ function Workspace({ account, mode, language, sending, setSending, terms, confir
                     onClick={() => {
                       edit(beforeSample);
                       setBeforeSample(null);
+                      editor.current?.focus();
                     }}
                   >
                     {language === "th" ? "คืนร่างเดิม" : "Restore draft"}
@@ -827,65 +891,14 @@ function Workspace({ account, mode, language, sending, setSending, terms, confir
                 ? (th ? "ร่างนี้ยัง Build บนเว็บไม่ได้ เลือกตัวอย่างด้านบนเพื่อ Build แล้วกดคืนร่างเดิมเพื่อกลับมาแก้ต่อ" : "This draft cannot build on this host. Load an example above to build, then use Restore draft to return to your edits.")
                 : (th ? "ตอนนี้เว็บเปิดให้ Build เฉพาะซอร์สตัวอย่าง" : "This host builds built-in examples only.")}
             </p>}
-            <div className="build-action">
-              <div>
-                <strong>{rust ? "Rust" : "Python"} · {sourceExample?.[0] ?? (th ? "ร่างของคุณ" : "Your draft")}{rust && ` · ${libraryLabels[draft.librarySet] ?? draft.librarySet}`}</strong>
-                <div className="build-target" role="status" aria-label={text.target}>
-                  {target?.target.replace(/win[-_]amd64/i, "Windows x64")
-                    ?? (target === null ? text.notices.runnerUnavailable : text.loadingTarget)}
-                  {target?.runner && <small> · {target.runner}</small>}
-                </div>
-                {target === null && <button type="button" onClick={() => {
-                  setTarget(undefined);
-                  setTargetAttempt(attempt => attempt + 1);
-                }}>{th ? "ลองโหลดข้อมูลเครื่อง Build อีกครั้ง" : "Retry build target"}</button>}
-                {guest && <p id="guest-build-note">
-                  {trialUnavailable ? text.notices.guestUnavailable : th
-                    ? "ทดลอง Build ได้ 1 ครั้งต่อเบราว์เซอร์และเครือข่าย รวมงานที่เข้าคิวแล้วคอมไพล์ไม่ผ่าน"
-                    : "One trial build per browser and network. Queued builds count even if compilation fails."}
-                  {" "}<a href="#private-history">{th ? "บัญชีและประวัติ" : "Account and history"}</a>
-                </p>}
-                <a href="#build-settings">{th ? "ตั้งค่าโมดูลและเวอร์ชัน" : "Module and version settings"}</a>
-                {job && <> · <a href="#build-result">{text.status[job.status]}</a></>}
-                <div className="build-terms">
-                  <p id="build-terms-note">{th
-                    ? "Build สำเร็จหมายถึงสร้างไฟล์ wheel ได้ ผลคำนวณอาจคลาดเคลื่อน ให้ทดสอบไฟล์ด้วยข้อมูลที่ทราบคำตอบก่อนใช้งานจริง"
-                    : "A successful build creates a wheel. Calculations can still be wrong. Test the downloaded wheel with known inputs and expected results before use."}</p>
-                  <a href={`${terms ? `/terms/${terms.version}/` : "/terms/"}${th ? "th/" : ""}`} target="_blank" rel="noopener">
-                    {terms?.required === false
-                      ? (th ? "อ่านร่างข้อกำหนดการใช้งาน (เปิดแท็บใหม่)" : "Read the draft Terms of Use (opens in a new tab)")
-                      : (th ? "อ่านข้อกำหนดการใช้งาน (เปิดแท็บใหม่)" : "Read the Terms of Use (opens in a new tab)")}
-                  </a>
-                  {terms?.required === false ? null : terms ? <>
-                    <label className="terms-confirmation">
-                      <input type="checkbox" form="build-settings" required checked={confirmingTerms || terms.acceptedAt !== null}
-                        disabled={confirmingTerms || terms.acceptedAt !== null}
-                        onChange={confirmTerms} aria-describedby="build-terms-note" />
-                      {th ? "ฉันยอมรับข้อกำหนดการใช้งาน" : "I accept the Terms of Use"}
-                    </label>
-                    {terms.acceptedAt !== null && <p role="status">{th ? `บันทึกการยอมรับฉบับ ${terms.version} แล้ว` : `Acceptance recorded for ${terms.version}.`}</p>}
-                    {confirmingTerms && <p role="status">{th ? "กำลังบันทึกการยอมรับ…" : "Recording acceptance…"}</p>}
-                    {termsError && terms.acceptedAt === null && <p role="alert">{text.notices[termsError]}</p>}
-                  </> : terms === null && termsError === "sessionChanged" ? <p role="alert">{text.notices.sessionChanged}</p>
-                  : terms === null ? <>
-                    <p role="alert">{th ? "ตรวจสถานะข้อกำหนดการใช้งานไม่สำเร็จ" : "Could not check your Terms of Use status."}</p>
-                    <button type="button" onClick={refreshTerms}>{th ? "ลองใหม่" : "Retry"}</button>
-                  </> : <p role="status">{th ? "กำลังตรวจสถานะข้อกำหนด…" : "Checking your terms status…"}</p>}
-                </div>
-              </div>
-              <button className="primary" type="submit" form="build-settings"
-                aria-describedby={["build-terms-note", guest && "guest-build-note", target?.trialExamplesOnly && "example-restriction"].filter(Boolean).join(" ")}
-                disabled={busy || !supported || exampleRequired || trialUnavailable || !terms || confirmingTerms}>
-                {busy ? text.busy : `${text.build} →`}
-              </button>
-            </div>
-            {target && !supported && <p role="alert">{text.unsupported(rust ? "Rust" : "Python")}</p>}
-            {notice && (notice !== "termsRequired" || terms?.acceptedAt == null) &&
-              <p role="alert">{text.notices[notice]}</p>}
+            <a className="review-source" href="#source-code">
+              {th ? "ตรวจโค้ดและตั้งค่า" : "Review code and settings"}
+            </a>
+            {fileNotice && <p role="alert">{text.notices[fileNotice]}</p>}
             <div className="editor">
               <div className="toolbar">
-                <strong>
-                  <i>{rust ? "rs" : "py"}</i> {draft.file}
+                <strong role="status">
+                  <i>{rust ? "rs" : "py"}</i> {readingFile ? (th ? "กำลังอ่านไฟล์…" : "Reading file…") : draft.file}
                 </strong>
                 <button disabled={busy} onClick={() => upload.current?.click()}>
                   ↑ {text.openFile}
@@ -896,23 +909,7 @@ function Workspace({ account, mode, language, sending, setSending, terms, confir
                 accept={rust ? ".rs" : ".py"}
                 hidden
                 ref={upload}
-                onChange={async (e) => {
-                  const f = e.target.files?.[0];
-                  e.target.value = "";
-                  if (!f) return;
-                  if (
-                    f.size > 192 * 1024 ||
-                    !f.name.toLowerCase().endsWith(rust ? ".rs" : ".py")
-                  ) {
-                    setNotice("invalidFile");
-                    return;
-                  }
-                  try {
-                    edit({ source: await f.text(), file: f.name });
-                  } catch {
-                    setNotice("unreadableFile");
-                  }
-                }}
+                onChange={openFile}
               />
               <div className="code" id="source-editor" style={{ height: editorHeight }}>
                 <pre aria-hidden="true" ref={numbers}>
@@ -927,6 +924,7 @@ function Workspace({ account, mode, language, sending, setSending, terms, confir
                     {"\n"}
                   </pre>
                   <textarea
+                    id="source-code"
                     aria-label={text.source}
                     aria-describedby="indent-help"
                     ref={editor}
@@ -942,6 +940,7 @@ function Workspace({ account, mode, language, sending, setSending, terms, confir
                         leaveEditor.current = true;
                         return;
                       }
+                      if (leaveEditor.current && e.key === "Shift") return;
                       if (
                         e.key !== "Tab" ||
                         leaveEditor.current ||
@@ -1025,8 +1024,8 @@ function Workspace({ account, mode, language, sending, setSending, terms, confir
               <div className="foot">
                 <span id="indent-help">
                   {language === "th"
-                    ? "Tab ย่อหน้า · Shift+Tab ลด · Esc แล้ว Tab ออกจาก editor"
-                    : "Tab indent · Shift+Tab outdent · Esc then Tab to leave"}
+                    ? "Tab ย่อหน้า · Shift+Tab ลด · Esc แล้ว Tab หรือ Shift+Tab เพื่อออก"
+                    : "Tab indent · Shift+Tab outdent · Esc then Tab or Shift+Tab to leave"}
                 </span>
                 <span>{rust ? "Rust" : "Python"}</span>
                 <span>UTF-8</span>
@@ -1054,30 +1053,101 @@ function Workspace({ account, mode, language, sending, setSending, terms, confir
             <form id="build-settings"
               onSubmit={(e) => {
                 e.preventDefault();
-                submit();
+                submit(e.currentTarget.contains(document.activeElement));
               }}
             >
-              <label>
-                {text.moduleName}
+              <div className="build-setting">
+                <label htmlFor="build-module-name">{text.moduleName}</label>
                 <input
+                  id="build-module-name"
                   required
-                  pattern={rust ? "[a-z]([a-z0-9_]{0,62}[a-z0-9])?" : undefined}
-                  title={rust ? text.notices.invalidModule : undefined}
+                  pattern="[a-z]([a-z0-9_]{0,62}[a-z0-9])?"
+                  title={text.notices.invalidModule}
                   disabled={busy}
                   value={draft.name}
                   onChange={(e) => edit({ name: e.target.value })}
                 />
-              </label>
-              <label>
-                {text.modelName}
-                <input maxLength={256} disabled={busy} value={draft.modelName} placeholder={draft.name}
+              </div>
+              <div className="build-setting">
+                <label htmlFor="build-model-name">{text.modelName}</label>
+                <input id="build-model-name" aria-describedby="build-model-name-hint"
+                  maxLength={256} disabled={busy} value={draft.modelName} placeholder={draft.name}
                   onChange={(e) => edit({ modelName: e.target.value })} />
-              </label>
-              <label>{language === "th" ? "เวอร์ชัน wheel" : "Wheel version"}
-                <input required maxLength={64} disabled={busy} value={draft.wheelVersion} placeholder="1.2.0"
+                <p id="build-model-name-hint">{text.modelNameHint}</p>
+              </div>
+              <div className="build-setting">
+                <label htmlFor="build-wheel-version">{th ? "เวอร์ชัน wheel" : "Wheel version"}</label>
+                <input id="build-wheel-version" required maxLength={64} disabled={busy} value={draft.wheelVersion} placeholder="1.2.0"
                   onChange={event => edit({ wheelVersion: event.target.value })} />
-              </label>
+              </div>
             </form>
+            <div className="build-action">
+              <strong>{rust ? "Rust" : "Python"} · {sourceExample?.[0] ?? (th ? "ร่างของคุณ" : "Your draft")}{rust && ` · ${libraryLabels[draft.librarySet] ?? draft.librarySet}`}</strong>
+              <div className="build-target" role="status" aria-label={text.target}>
+                {target?.target.replace(/win[-_]amd64/i, "Windows x64")
+                  ?? (target === null ? text.notices.runnerUnavailable : text.loadingTarget)}
+                {target?.runner && <small> · {target.runner}</small>}
+              </div>
+              {target === null && <button type="button" onClick={() => {
+                setTarget(undefined);
+                setTargetAttempt(attempt => attempt + 1);
+              }}>{th ? "ลองโหลดข้อมูลเครื่อง Build อีกครั้ง" : "Retry build target"}</button>}
+              {job && <p><a href="#build-result">{text.status[job.status]}</a></p>}
+              <div className="build-terms">
+                <p id="build-terms-note">{th
+                  ? "Build สำเร็จหมายถึงสร้างไฟล์ wheel ได้ ผลคำนวณอาจคลาดเคลื่อน ให้ทดสอบไฟล์ด้วยข้อมูลที่ทราบคำตอบก่อนใช้งานจริง"
+                  : "A successful build creates a wheel. Calculations can still be wrong. Test the downloaded wheel with known inputs and expected results before use."}</p>
+                <a href={`${terms ? `/terms/${terms.version}/` : "/terms/"}${th ? "th/" : ""}`} target="_blank" rel="noopener">
+                  {terms?.required === false
+                    ? (th ? "อ่านร่างข้อกำหนดการใช้งาน (เปิดแท็บใหม่)" : "Read the draft Terms of Use (opens in a new tab)")
+                    : (th ? "อ่านข้อกำหนดการใช้งาน (เปิดแท็บใหม่)" : "Read the Terms of Use (opens in a new tab)")}
+                </a>
+                {terms?.required === false ? null : terms ? <>
+                  <label className="terms-confirmation">
+                    <input type="checkbox" form="build-settings" required checked={termsLocked}
+                      aria-disabled={termsLocked || undefined} tabIndex={termsLocked ? -1 : undefined}
+                      aria-invalid={termsFeedback === "termsRequired" || undefined}
+                      aria-describedby={termsFeedback ? "build-terms-note build-terms-error" : "build-terms-note"}
+                      onClick={event => { if (termsLocked) event.preventDefault(); }}
+                      onInvalid={event => {
+                        event.preventDefault();
+                        if (event.currentTarget.form?.querySelector(":invalid")) return;
+                        setUnacceptedTermsVersion(terms.version);
+                        event.currentTarget.focus();
+                      }}
+                      onChange={() => {
+                        setUnacceptedTermsVersion(null);
+                        confirmTerms();
+                      }} />
+                    {th ? "ฉันยอมรับข้อกำหนดการใช้งาน" : "I accept the Terms of Use"}
+                  </label>
+                  {terms.acceptedAt !== null && <p role="status">{th ? `บันทึกการยอมรับฉบับ ${terms.version} แล้ว` : `Acceptance recorded for ${terms.version}.`}</p>}
+                  {confirmingTerms && <p role="status">{th ? "กำลังบันทึกการยอมรับ…" : "Recording acceptance…"}</p>}
+                  {termsFeedback && <p id="build-terms-error" role="alert">{text.notices[termsFeedback]}</p>}
+                </> : terms === null && termsError === "sessionChanged" ? <p role="alert">{text.notices.sessionChanged}</p>
+                : terms === null ? <>
+                  <p role="alert">{th ? "ตรวจสถานะข้อกำหนดการใช้งานไม่สำเร็จ" : "Could not check your Terms of Use status."}</p>
+                  <button type="button" onClick={() => refreshTerms()}>{th ? "ลองใหม่" : "Retry"}</button>
+                </> : <p role="status">{th ? "กำลังตรวจสถานะข้อกำหนด…" : "Checking your terms status…"}</p>}
+              </div>
+              {target && !supported && <p role="alert">{text.unsupported(rust ? "Rust" : "Python")}</p>}
+              {notice && !fileNotice &&
+                <p role="alert">{text.notices[notice]}</p>}
+              <div className="build-submit">
+                {guest && <p id="guest-build-note">
+                  {trialUnavailable ? text.notices.guestUnavailable : th
+                    ? "ทดลอง Build ได้ 1 ครั้งต่อเบราว์เซอร์และเครือข่าย รวมงานที่เข้าคิวแล้วคอมไพล์ไม่ผ่าน"
+                    : "One trial build per browser and network. Queued builds count even if compilation fails."}
+                  {" "}<a href="#private-history">{th ? "บัญชีและประวัติ" : "Account and history"}</a>
+                </p>}
+                <button ref={buildButton} className="primary" type="submit" form="build-settings"
+                  aria-describedby={["build-terms-note", guest && "guest-build-note", target?.trialExamplesOnly && "example-restriction"].filter(Boolean).join(" ")}
+                  aria-disabled={busy || undefined}
+                  disabled={readingFile || !supported || exampleRequired || trialUnavailable || !terms || confirmingTerms}>
+                  {busy ? text.busy : `${text.build} →`}
+                </button>
+              </div>
+            </div>
             {job && (
               <section id="build-result" className="result" aria-live="polite">
                 <h2>{text.status[job.status]}</h2>
@@ -1179,7 +1249,7 @@ function Workspace({ account, mode, language, sending, setSending, terms, confir
                     <li>
                       <h3>{th ? "ลอง import จาก Python" : "Try importing from Python"}</h3>
                       <CopyCommand language={language} label={th ? "คัดลอกคำสั่ง import" : "Copy import command"}
-                        command={`python -c "import ${resultModule} as native; ${sourceExample?.[3] ?? "print(native.__file__)"}"`} />
+                        command={`python -c "import ${resultModule} as native; ${sourceExample?.[3].join("; ") ?? "print(native.__file__)"}"`} />
                       <p>{th
                         ? "ลองเรียกฟังก์ชันด้วยข้อมูลที่ทราบคำตอบ แล้วเทียบผลก่อนนำ wheel ไปใช้กับข้อมูลจริง"
                         : "Call the function with inputs you know the answers for, then compare the results before using the wheel with real data."}</p>
@@ -1207,7 +1277,7 @@ function Workspace({ account, mode, language, sending, setSending, terms, confir
                 <p>{sourceExample[2]}</p>
                 <figure className="source-preview">
                   <figcaption>{th ? "เรียกใช้หลังติดตั้ง wheel" : "Use after installing the wheel"}</figcaption>
-                  <pre><code>{`import ${draft.name || sourceExample[1].name} as native\n${sourceExample[3]}`}</code></pre>
+                  <pre><code>{`import ${draft.name || sourceExample[1].name} as native\n${sourceExample[3].join("\n")}`}</code></pre>
                 </figure>
               </> : <p>{th ? "ดูคู่มือสำหรับไวยากรณ์และไลบรารีที่รองรับ" : "See the guide for supported syntax and libraries."}</p>}
               <p><a href={"?page=guide&mode=" + mode}>{language === "th" ? "อ่านคู่มือฉบับเต็ม" : "Read the full guide"} →</a></p>
@@ -1218,7 +1288,7 @@ function Workspace({ account, mode, language, sending, setSending, terms, confir
               mode={mode}
               supported={supported}
               draft={draft}
-              busy={busy}
+              busy={busy || readingFile}
               buildHistoryVersion={buildHistoryVersion}
               open={(d, value) => {
                 if (location.hash === "#private-history") {
