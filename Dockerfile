@@ -25,7 +25,9 @@ COPY pyproject.toml README.md ./
 COPY examples/rust2wheel examples/rust2wheel
 COPY examples/inspector.py examples/inspector.py
 COPY src src
-RUN pip install --no-cache-dir '.[web]'
+RUN python -m pip install --no-cache-dir --upgrade pip==26.3 setuptools==84.1.0 \
+    && python -m pip install --no-cache-dir '.[web]' \
+    && python -m pip check
 COPY web/server.py web/workspace.py web/supabase_account.py web/terms-version.txt web/
 COPY --from=ui /ui/web/dist web/dist
 CMD ["python", "web/server.py"]
